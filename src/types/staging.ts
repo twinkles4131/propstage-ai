@@ -1,16 +1,46 @@
+export type PropertySector = 'residential' | 'commercial' | 'industrial';
+
+export type ResidentialSubType = 'hdb' | 'condo' | 'landed';
+export type CommercialSubType = 'office' | 'retail' | 'fnb' | 'shophouse' | 'medical';
+export type IndustrialSubType = 'b1_light' | 'b2_heavy' | 'warehouse' | 'rnd_lab' | 'showroom';
+
+export type PropertySubType =
+  | ResidentialSubType
+  | CommercialSubType
+  | IndustrialSubType;
+
 export type RoomType =
+  // Residential spaces
   | 'living_room'
   | 'bedroom'
+  | 'common_bedroom'
   | 'dining_room'
   | 'kitchen'
   | 'home_office'
   | 'balcony'
-  | 'bathroom';
+  | 'bathroom'
+  | 'utility'
+  // Commercial spaces
+  | 'reception'
+  | 'open_office'
+  | 'director_office'
+  | 'boardroom'
+  | 'retail_floor'
+  | 'fnb_dining'
+  | 'pantry'
+  // Industrial spaces
+  | 'b1_production'
+  | 'warehouse_floor'
+  | 'rnd_cleanroom'
+  | 'mezzanine_office'
+  | 'industrial_showroom'
+  | 'loading_bay';
 
 export interface StagingStylePreset {
   id: string;
   name: string;
-  category: 'Contemporary' | 'Warm & Natural' | 'Luxury & Classic' | 'Utility';
+  sectors: PropertySector[]; // Which property sectors show this preset
+  category: string;
   tagline: string;
   promptDirective: string;
   palette: [string, string, string, string];
@@ -45,19 +75,35 @@ export interface RoomPhoto {
   id: string;
   name: string;
   roomType: RoomType;
+  /** Empty string "" when created as a floor-plan / room-count placeholder slot awaiting photo upload */
   originalImageUrl: string;
   unstagedPanoramaUrl?: string;
+  includeInTour?: boolean;
   variants: StagedVariant[];
   activeVariantId: string | null;
   videos: VideoMockup[];
 }
 
+export interface FacilityPhoto {
+  id: string;
+  name: string;
+  imageUrl: string;
+  includeInTour: boolean;
+}
+
 export interface PropertyListing {
   id: string;
   title: string;
+  sector: PropertySector;
+  subType: PropertySubType;
   address: string;
   specs: string;
+  roomCount: number;
+  toiletCount: number;
+  floorPlanImageUrl?: string;
+  floorPlanSummary?: string;
   rooms: RoomPhoto[];
+  facilities: FacilityPhoto[];
   combinedVideos?: VideoMockup[];
 }
 

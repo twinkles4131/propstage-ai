@@ -1,11 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createGeminiClient, parseDataUrl, resolveApiKey } from '@/lib/gemini-server';
 import {
+  PROPERTY_SUBTYPES,
   ROOM_FURNITURE_GUIDES,
   ROOM_TYPES,
   STAGING_STYLE_PRESETS,
 } from '@/lib/styles-catalog';
-import { RoomType } from '@/types/staging';
+import { PropertySector, PropertySubType, RoomType } from '@/types/staging';
 
 const IMAGE_MODELS = [
   'gemini-3-pro-image-preview',
@@ -30,12 +31,16 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const {
       roomImageDataUrl,
+      sector = 'residential',
+      subType = 'condo',
       roomType = 'living_room',
       stylePresetId = 'modern-minimalist',
       customStylePrompt = '',
       referenceImageDataUrl = '',
     } = body as {
       roomImageDataUrl: string;
+      sector?: PropertySector;
+      subType?: PropertySubType;
       roomType?: RoomType;
       stylePresetId?: string;
       customStylePrompt?: string;
@@ -47,7 +52,10 @@ export async function POST(req: NextRequest) {
     }
 
     const roomImage = parseDataUrl(roomImageDataUrl);
-    const roomLabel = ROOM_TYPES.find((r) => r.id === roomType)?.label || 'Interior Room';
+    const roomLabel = ROOM_TYPES.find((r) => r.id === roomType)?.label || 'Interior Space';
+    const subTypeContext =
+      PROPERTY_SUBTYPES[sector]?.find((st) => st.id === subType)?.contextHint ||
+      `${sector} property`;
     const roomFurnitureGuide =
       stylePresetId === 'declutter-empty'
         ? 'Remove all movable furniture and clutter to reveal a clean, empty room.'
@@ -77,6 +85,7 @@ export async function POST(req: NextRequest) {
 
     const prompt = [
       `You are an elite real-estate virtual staging photo editor performing IN-PLACE image editing on Image 1.`,
+      `Property Classification: ${subTypeContext}.`,
       `Image 1 is the real property listing photograph of a ${roomLabel}.`,
       referenceImageDataUrl
         ? `Image 2 is ONLY a style moodboard/reference for furniture style, colors, and materials.`

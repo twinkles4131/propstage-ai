@@ -11,10 +11,17 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
-import { ROOM_TYPES, STAGING_STYLE_PRESETS } from '@/lib/styles-catalog';
-import { RoomType } from '@/types/staging';
+import {
+  getPresetsForSector,
+  getRoomTypesForSector,
+  PROPERTY_SECTORS,
+  PROPERTY_SUBTYPES,
+} from '@/lib/styles-catalog';
+import { PropertySector, PropertySubType, RoomType } from '@/types/staging';
 
 interface StagingControlPanelProps {
+  sector: PropertySector;
+  subType: PropertySubType;
   roomType: RoomType;
   onChangeRoomType: (rt: RoomType) => void;
   selectedPresetId: string;
@@ -29,9 +36,30 @@ interface StagingControlPanelProps {
   onOpenApiKeyModal: () => void;
 }
 
-const CATEGORIES = ['Contemporary', 'Warm & Natural', 'Luxury & Classic', 'Utility'] as const;
+const QUICK_CHIPS_BY_SECTOR: Record<PropertySector, string[]> = {
+  residential: [
+    'Warm Golden-Hour Lighting',
+    'Curved Bouclé Sofa',
+    'Space-Saving Built-Ins',
+    'Indoor Olive Tree',
+  ],
+  commercial: [
+    'Biophilic Planters',
+    'Acoustic Wood Slats',
+    'Warm Track Spotlights',
+    'Collaborative Lounge Nook',
+  ],
+  industrial: [
+    'Spotless Grey Epoxy Floor',
+    'Yellow Safety Aisle Lines',
+    '5000K LED High-Bay Lights',
+    'ESD Modular Workbenches',
+  ],
+};
 
 export default function StagingControlPanel({
+  sector,
+  subType,
   roomType,
   onChangeRoomType,
   selectedPresetId,
@@ -47,7 +75,14 @@ export default function StagingControlPanel({
 }: StagingControlPanelProps) {
   const refInputRef = useRef<HTMLInputElement | null>(null);
 
-  const selectedPreset = STAGING_STYLE_PRESETS.find((p) => p.id === selectedPresetId);
+  const sectorPresets = getPresetsForSector(sector);
+  const sectorSpaces = getRoomTypesForSector(sector);
+  const categories = Array.from(new Set(sectorPresets.map((p) => p.category)));
+  const selectedPreset = sectorPresets.find((p) => p.id === selectedPresetId);
+
+  const sectorLabel = PROPERTY_SECTORS.find((s) => s.id === sector)?.label || sector;
+  const subTypeLabel =
+    PROPERTY_SUBTYPES[sector]?.find((st) => st.id === subType)?.label || subType;
 
   const handleRefFile = (file?: File | null) => {
     if (!file) return;
@@ -69,17 +104,17 @@ export default function StagingControlPanel({
           </div>
           <div>
             <h2 className="text-sm font-semibold text-white">Virtual Staging Studio</h2>
-            <p className="text-[11px] text-neutral-400">
-              Combine preset, custom prompt, or example image
+            <p className="text-[11px] text-[#e6c896]">
+              {sectorLabel} · {subTypeLabel}
             </p>
           </div>
         </div>
       </div>
 
-      {/* Room Space Type */}
+      {/* Space / Zone Type (filtered dynamically by Residential / Commercial / Industrial) */}
       <div>
         <label className="block text-xs font-medium text-neutral-300 mb-1.5">
-          Room / Space Type
+          Space / Zone Function
         </label>
         <div className="relative">
           <select
@@ -87,7 +122,7 @@ export default function StagingControlPanel({
             onChange={(e) => onChangeRoomType(e.target.value as RoomType)}
             className="w-full appearance-none rounded-xl border border-white/12 bg-[#0b0d10] py-2.5 pl-3.5 pr-9 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
           >
-            {ROOM_TYPES.map((rt) => (
+            {sectorSpaces.map((rt) => (
               <option key={rt.id} value={rt.id}>
                 {rt.label}
               </option>
@@ -104,9 +139,9 @@ export default function StagingControlPanel({
             <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#d4af7a]/20 text-[10px] font-bold text-[#d4af7a]">
               1
             </span>
-            Select Staging Style (Dropdown)
+            Select {sectorLabel} Style
           </label>
-          <span className="text-[10px] text-neutral-400">12 Designer Presets</span>
+          <span className="text-[10px] text-neutral-400">{sectorPresets.length} Presets</span>
         </div>
 
         <div className="relative">
@@ -116,20 +151,21 @@ export default function StagingControlPanel({
             className="w-full appearance-none rounded-xl border border-[#d4af7a]/35 bg-[#0b0d10] py-2.5 pl-3.5 pr-9 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
           >
             <option value="custom">✨ Custom Prompt / Example Photo Only (No Preset)</option>
-            {CATEGORIES.map((category) => (
+            {categories.map((category) => (
               <optgroup key={category} label={`── ${category} ──`}>
-                {STAGING_STYLE_PRESETS.filter((p) => p.category === category).map((preset) => (
-                  <option key={preset.id} value={preset.id}>
-                    {preset.name} — {preset.tagline}
-                  </option>
-                ))}
+                {sectorPresets
+                  .filter((p) => p.category === category)
+                  .map((preset) => (
+                    <option key={preset.id} value={preset.id}>
+                      {preset.name} — {preset.tagline}
+                    </option>
+                  ))}
               </optgroup>
             ))}
           </select>
           <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#d4af7a]" />
         </div>
 
-        {/* Active Style Swatch & Highlights Preview */}
         {selectedPreset && selectedPresetId !== 'custom' && (
           <div className="rounded-lg border border-white/6 bg-[#0b0d10]/80 p-2.5 space-y-2">
             <div className="flex items-center justify-between gap-2">
@@ -176,17 +212,17 @@ export default function StagingControlPanel({
           rows={3}
           value={customPrompt}
           onChange={(e) => onChangeCustomPrompt(e.target.value)}
-          placeholder="e.g. Warm Bali boutique villa style with curved olive-green boucle sofa, walnut dining table, and warm sunset lighting..."
+          placeholder={
+            sector === 'commercial'
+              ? 'e.g. Sleek CBD fintech office with 12-pax boardroom table, glass partitions & indoor palms...'
+              : sector === 'industrial'
+                ? 'e.g. Clean B1 robotics assembly line with ESD workbenches and marked safety walkways...'
+                : 'e.g. Warm HDB/Condo Japandi theme with platform bed, fluted wood feature & cove lighting...'
+          }
           className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0d10] p-2.5 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none leading-relaxed"
         />
-        {/* Quick Prompt Chips */}
         <div className="flex flex-wrap gap-1.5">
-          {[
-            'Warm Golden-Hour Lighting',
-            'Curved Bouclé Sofa',
-            'Indoor Olive Tree',
-            'Kid-Friendly Family Setup',
-          ].map((chip) => (
+          {QUICK_CHIPS_BY_SECTOR[sector].map((chip) => (
             <button
               key={chip}
               type="button"
@@ -235,7 +271,7 @@ export default function StagingControlPanel({
             />
             <div className="flex items-center justify-between bg-black/75 px-2.5 py-1.5 text-[11px]">
               <span className="text-[#e6c896] font-medium truncate">
-                ✓ Matching example furniture & palette
+                ✓ Matching example design &amp; palette
               </span>
               <button
                 type="button"
@@ -259,16 +295,15 @@ export default function StagingControlPanel({
           >
             <ImagePlus className="h-5 w-5 text-[#d4af7a]" />
             <p className="text-xs font-medium text-neutral-200">
-              Drop or upload an inspiration / showflat photo
+              Drop or upload an inspiration / reference photo
             </p>
             <p className="text-[10px] text-neutral-500">
-              AI will match its furniture style, colors & textures in your room
+              AI will match its furniture/fit-out style, colors &amp; materials
             </p>
           </div>
         )}
       </div>
 
-      {/* Error Notice */}
       {errorMessage && (
         <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
           <p className="leading-relaxed">{errorMessage}</p>
@@ -284,7 +319,6 @@ export default function StagingControlPanel({
         </div>
       )}
 
-      {/* Primary Generate Button */}
       <div className="mt-auto pt-1">
         <button
           type="button"
@@ -295,7 +329,7 @@ export default function StagingControlPanel({
           {isGenerating ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              Staging Property with Gemini AI...
+              Staging {sectorLabel} Space...
             </>
           ) : (
             <>
@@ -306,7 +340,7 @@ export default function StagingControlPanel({
         </button>
         <p className="mt-2 flex items-center justify-center gap-1 text-[10px] text-neutral-500">
           <Sparkles className="h-3 w-3 text-[#d4af7a]" />
-          Preserves original walls, windows, flooring & camera perspective
+          Preserves exact windows, walls, flooring &amp; left/right orientation
         </p>
       </div>
     </aside>
