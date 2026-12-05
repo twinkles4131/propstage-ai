@@ -4,16 +4,21 @@ set -euo pipefail
 PROJECT_ID="${1:-justbuildlah26sin-6557}"
 REGION="${2:-asia-southeast1}"
 SERVICE_NAME="propstage-ai"
+IMAGE="asia-southeast1-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${SERVICE_NAME}:latest"
 
-echo "Deploying ${SERVICE_NAME} to Google Cloud Run..."
-echo "  Project: ${PROJECT_ID}"
-echo "  Region:  ${REGION}"
+echo "1/2 Building container image via Cloud Build..."
+gcloud builds submit . \
+  --project "${PROJECT_ID}" \
+  --tag "${IMAGE}" \
+  --quiet
 
+echo "2/2 Deploying ${SERVICE_NAME} to Google Cloud Run (${REGION})..."
 gcloud run deploy "${SERVICE_NAME}" \
-  --source . \
+  --image "${IMAGE}" \
   --project "${PROJECT_ID}" \
   --region "${REGION}" \
   --allow-unauthenticated \
   --memory 1Gi \
   --cpu 1 \
-  --port 8080
+  --port 8080 \
+  --quiet
