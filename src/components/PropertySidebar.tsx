@@ -17,10 +17,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  getRoomTypesForSector,
   isOtherSubType,
   PROPERTY_SECTORS,
   PROPERTY_SUBTYPES,
-  ROOM_TYPES,
 } from '@/lib/styles-catalog';
 import {
   FacilityPhoto,
@@ -28,6 +28,7 @@ import {
   PropertySector,
   PropertySubType,
   RoomPhoto,
+  RoomType,
 } from '@/types/staging';
 
 interface PropertySidebarProps {
@@ -44,7 +45,9 @@ interface PropertySidebarProps {
   isAnalyzingFloorPlan: boolean;
   onUploadRoomPhotos: (files: FileList | null) => Promise<void>;
   onUploadPhotoForSlot: (roomId: string, file: File) => Promise<void>;
-  onAddEmptyRoomSlot: () => void;
+  onAddEmptyRoomSlot: (isToilet?: boolean) => void;
+  onRenameRoom: (roomId: string, newName: string) => void;
+  onChangeRoomTypeForSlot: (roomId: string, newType: RoomType) => void;
   onDeleteRoom: (roomId: string) => void;
   onUploadFacilities: (files: FileList | null) => Promise<void>;
   onRenameFacility: (facilityId: string, name: string) => void;
@@ -66,6 +69,8 @@ export default function PropertySidebar({
   onUploadRoomPhotos,
   onUploadPhotoForSlot,
   onAddEmptyRoomSlot,
+  onRenameRoom,
+  onChangeRoomTypeForSlot,
   onDeleteRoom,
   onUploadFacilities,
   onRenameFacility,
@@ -80,6 +85,7 @@ export default function PropertySidebar({
   const [showFloorPlanLightbox, setShowFloorPlanLightbox] = useState(false);
 
   const subTypes = PROPERTY_SUBTYPES[listing.sector] || PROPERTY_SUBTYPES.residential;
+  const sectorSpaceOptions = getRoomTypesForSector(listing.sector);
 
   return (
     <section className="w-full lg:w-80 shrink-0 space-y-3.5 rounded-2xl border border-white/10 bg-[#12151b] p-3.5 lg:max-h-[calc(100vh-88px)] lg:overflow-y-auto">
@@ -318,17 +324,26 @@ export default function PropertySidebar({
 
       {/* 3. ROOMS, ZONES & TOILETS SLOTS */}
       <div className="space-y-2">
-        <div className="flex items-center justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-1">
           <span className="text-xs font-semibold uppercase tracking-wider text-neutral-400">
             Spaces &amp; Toilets ({listing.rooms.length})
           </span>
           <div className="flex items-center gap-1">
             <button
               type="button"
-              onClick={onAddEmptyRoomSlot}
-              className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-medium text-neutral-300 hover:text-white transition"
+              onClick={() => onAddEmptyRoomSlot(false)}
+              title="Add a new Room / Zone slot"
+              className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-medium text-neutral-300 hover:border-[#d4af7a]/45 hover:text-white transition"
             >
-              + Slot
+              + Space
+            </button>
+            <button
+              type="button"
+              onClick={() => onAddEmptyRoomSlot(true)}
+              title="Add a new Bathroom / Toilet slot"
+              className="rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-medium text-neutral-300 hover:border-[#d4af7a]/45 hover:text-white transition"
+            >
+              + Toilet
             </button>
             <button
               type="button"
@@ -336,10 +351,14 @@ export default function PropertySidebar({
               className="inline-flex items-center gap-1 rounded-lg bg-[#d4af7a]/15 px-2 py-1 text-[10px] font-semibold text-[#e6c896] hover:bg-[#d4af7a]/25 transition"
             >
               <Upload className="h-3 w-3" />
-              Bulk Upload
+              Bulk
             </button>
           </div>
         </div>
+
+        <p className="text-[10px] text-neutral-500">
+          Click any name or type below to rename or change space category.
+        </p>
 
         <input
           ref={bulkRoomInputRef}
@@ -378,20 +397,11 @@ export default function PropertySidebar({
               realVars.find((v) => v.id === room.activeVariantId)?.imageUrl ||
               realVars[0]?.imageUrl ||
               room.originalImageUrl;
-            const roomTypeLabel =
-              ROOM_TYPES.find((rt) => rt.id === room.roomType)?.label || room.roomType;
 
             return (
               <div
                 key={room.id}
-                onClick={() => {
-                  if (hasPhoto) {
-                    onSelectRoom(room.id);
-                  } else {
-                    setPendingSlotId(room.id);
-                    slotInputRef.current?.click();
-                  }
-                }}
+                onClick={() => onSelectRoom(room.id)}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
                   e.preventDefault();
@@ -407,35 +417,83 @@ export default function PropertySidebar({
                 }`}
               >
                 {hasPhoto ? (
-                  <img
-                    src={previewSrc}
-                    alt={room.name}
-                    className="h-12 w-16 rounded-lg object-cover shrink-0 border border-white/10"
-                  />
-                ) : (
-                  <div className="flex h-12 w-16 flex-col items-center justify-center rounded-lg border border-dashed border-[#d4af7a]/40 bg-[#d4af7a]/5 text-[#d4af7a] shrink-0">
-                    <Camera className="h-4 w-4" />
-                    <span className="text-[9px] font-medium">Add Photo</span>
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectRoom(room.id);
+                    }}
+                    className="relative h-14 w-16 shrink-0"
+                  >
+                    <img
+                      src={previewSrc}
+                      alt={room.name}
+                      className="h-14 w-16 rounded-lg object-cover border border-white/10"
+                    />
+                    <button
+                      type="button"
+                      title="Replace photo"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPendingSlotId(room.id);
+                        slotInputRef.current?.click();
+                      }}
+                      className="opacity-0 group-hover:opacity-100 absolute bottom-0.5 right-0.5 rounded bg-black/80 p-0.5 text-[#d4af7a] hover:text-white transition"
+                    >
+                      <Camera className="h-2.5 w-2.5" />
+                    </button>
                   </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPendingSlotId(room.id);
+                      slotInputRef.current?.click();
+                    }}
+                    className="flex h-14 w-16 flex-col items-center justify-center rounded-lg border border-dashed border-[#d4af7a]/45 bg-[#d4af7a]/8 text-[#d4af7a] hover:bg-[#d4af7a]/20 shrink-0 transition cursor-pointer"
+                  >
+                    <Camera className="h-4 w-4" />
+                    <span className="text-[9px] font-semibold mt-0.5">Upload</span>
+                  </button>
                 )}
 
-                <div className="min-w-0 flex-1">
-                  <div className="text-xs font-semibold text-white truncate">{room.name}</div>
-                  <div className="text-[10px] text-neutral-400 truncate">{roomTypeLabel}</div>
-                  {hasPhoto ? (
-                    <div className="mt-0.5 flex items-center gap-1.5 text-[10px]">
-                      <span className="rounded bg-white/8 px-1.5 py-0.5 text-neutral-300">
+                <div className="min-w-0 flex-1 space-y-1">
+                  {/* Inline Editable Slot / Room Name */}
+                  <input
+                    type="text"
+                    value={room.name}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) => onRenameRoom(room.id, e.target.value)}
+                    placeholder="Enter space name..."
+                    className="w-full rounded border border-transparent hover:border-white/15 focus:border-[#d4af7a] bg-transparent focus:bg-[#0b0d10] px-1 py-0.5 text-xs font-semibold text-white focus:outline-none truncate"
+                  />
+
+                  {/* Inline Space Category Selector */}
+                  <select
+                    value={room.roomType}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={(e) =>
+                      onChangeRoomTypeForSlot(room.id, e.target.value as RoomType)
+                    }
+                    className="w-full rounded border border-white/8 bg-[#0b0d10]/85 px-1.5 py-0.5 text-[10px] text-neutral-300 focus:border-[#d4af7a] focus:text-white focus:outline-none"
+                  >
+                    {sectorSpaceOptions.map((opt) => (
+                      <option key={opt.id} value={opt.id}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  {hasPhoto && (
+                    <div className="flex items-center gap-1.5 text-[10px] pl-0.5">
+                      <span className="rounded bg-white/8 px-1.5 py-0.2 text-neutral-300">
                         {realVars.length} styled
                       </span>
                       {room.videos.length > 0 && (
-                        <span className="rounded bg-[#d4af7a]/20 px-1.5 py-0.5 text-[#e6c896]">
+                        <span className="rounded bg-[#d4af7a]/20 px-1.5 py-0.2 text-[#e6c896]">
                           {room.videos.length} video
                         </span>
                       )}
-                    </div>
-                  ) : (
-                    <div className="mt-0.5 text-[10px] text-[#d4af7a]">
-                      Click or drop room photo →
                     </div>
                   )}
                 </div>
@@ -447,7 +505,7 @@ export default function PropertySidebar({
                     onDeleteRoom(room.id);
                   }}
                   title="Remove space"
-                  className="opacity-0 group-hover:opacity-100 rounded-md p-1 text-neutral-500 hover:text-rose-400 transition"
+                  className="opacity-0 group-hover:opacity-100 rounded-md p-1 text-neutral-500 hover:text-rose-400 transition shrink-0"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </button>

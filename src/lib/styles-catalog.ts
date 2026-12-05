@@ -143,6 +143,25 @@ export const ROOM_TYPES: SpaceTypeMeta[] = [
   { id: 'home_office', label: 'Study / Home Office', sectors: ['residential'], walkthroughOrder: 60 },
   { id: 'balcony', label: 'Balcony / PES / Patio', sectors: ['residential'], walkthroughOrder: 70 },
   { id: 'utility', label: 'Household Shelter / Utility', sectors: ['residential'], walkthroughOrder: 80 },
+
+  // Commercial
+  { id: 'reception', label: 'Reception & Waiting Lounge', sectors: ['commercial'], walkthroughOrder: 10 },
+  { id: 'open_office', label: 'Open-Plan Workspace', sectors: ['commercial'], walkthroughOrder: 20 },
+  { id: 'retail_floor', label: 'Retail Display Floor', sectors: ['commercial'], walkthroughOrder: 22 },
+  { id: 'fnb_dining', label: 'F&B / Cafe Dining Hall', sectors: ['commercial'], walkthroughOrder: 24 },
+  { id: 'boardroom', label: 'Boardroom / Meeting Room', sectors: ['commercial'], walkthroughOrder: 35 },
+  { id: 'director_office', label: 'Director / Private Suite', sectors: ['commercial'], walkthroughOrder: 45 },
+  { id: 'pantry', label: 'Pantry & Breakout Lounge', sectors: ['commercial'], walkthroughOrder: 65 },
+
+  // Industrial
+  { id: 'b1_production', label: 'B1 Clean Production / Tech Floor', sectors: ['industrial'], walkthroughOrder: 12 },
+  { id: 'warehouse_floor', label: 'Warehouse & Racking Floor', sectors: ['industrial'], walkthroughOrder: 20 },
+  { id: 'industrial_showroom', label: 'Industrial Showroom / Gallery', sectors: ['industrial'], walkthroughOrder: 25 },
+  { id: 'rnd_cleanroom', label: 'R&D / Technical Lab', sectors: ['industrial'], walkthroughOrder: 30 },
+  { id: 'mezzanine_office', label: 'Mezzanine / Ancillary Office', sectors: ['industrial'], walkthroughOrder: 45 },
+  { id: 'loading_bay', label: 'Loading & Staging Bay', sectors: ['industrial'], walkthroughOrder: 75 },
+
+  // Shared across all sectors (placed at end so primary room/zone is always index 0!)
   {
     id: 'bathroom',
     label: 'Bathroom / Toilet / Washroom',
@@ -156,23 +175,6 @@ export const ROOM_TYPES: SpaceTypeMeta[] = [
     sectors: ['residential', 'commercial', 'industrial', 'others'],
     walkthroughOrder: 68,
   },
-
-  // Commercial
-  { id: 'reception', label: 'Reception & Waiting Lounge', sectors: ['commercial'], walkthroughOrder: 10 },
-  { id: 'open_office', label: 'Open-Plan Workspace', sectors: ['commercial'], walkthroughOrder: 20 },
-  { id: 'retail_floor', label: 'Retail Display Floor', sectors: ['commercial'], walkthroughOrder: 22 },
-  { id: 'fnb_dining', label: 'F&B / Cafe Dining Hall', sectors: ['commercial'], walkthroughOrder: 24 },
-  { id: 'boardroom', label: 'Boardroom / Meeting Room', sectors: ['commercial'], walkthroughOrder: 35 },
-  { id: 'director_office', label: 'Director / Private Suite', sectors: ['commercial'], walkthroughOrder: 45 },
-  { id: 'pantry', label: 'Pantry & Breakout Lounge', sectors: ['commercial'], walkthroughOrder: 65 },
-
-  // Industrial
-  { id: 'industrial_showroom', label: 'Industrial Showroom / Gallery', sectors: ['industrial'], walkthroughOrder: 12 },
-  { id: 'b1_production', label: 'B1 Clean Production / Tech Floor', sectors: ['industrial'], walkthroughOrder: 20 },
-  { id: 'warehouse_floor', label: 'Warehouse & Racking Floor', sectors: ['industrial'], walkthroughOrder: 25 },
-  { id: 'rnd_cleanroom', label: 'R&D / Technical Lab', sectors: ['industrial'], walkthroughOrder: 30 },
-  { id: 'mezzanine_office', label: 'Mezzanine / Ancillary Office', sectors: ['industrial'], walkthroughOrder: 45 },
-  { id: 'loading_bay', label: 'Loading & Staging Bay', sectors: ['industrial'], walkthroughOrder: 75 },
 ];
 
 export function getRoomTypesForSector(sector: PropertySector): SpaceTypeMeta[] {

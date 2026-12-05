@@ -367,19 +367,24 @@ export default function PropertyAgentStudioPage() {
     updateActiveListing((l) => ({ ...l, customSubTypeLabel: val }));
   };
 
-  // Change sector & subtype on active listing
+  // Change sector & subtype on active listing (maps space types smartly, never turning rooms into toilets!)
   const handleChangeSectorAndSubType = (sector: PropertySector, subType: PropertySubType) => {
     const validRoomTypes = getRoomTypesForSector(sector);
-    const fallbackRt = validRoomTypes[0]?.id || 'living_room';
+    const primarySpaces = validRoomTypes.filter((r) => !r.isToilet && r.id !== 'other_space');
     const validIds = new Set(validRoomTypes.map((r) => r.id));
 
     updateActiveListing((l) => ({
       ...l,
       sector,
       subType,
-      rooms: l.rooms.map((r) =>
-        validIds.has(r.roomType) ? r : { ...r, roomType: fallbackRt }
-      ),
+      rooms: l.rooms.map((r, idx) => {
+        if (validIds.has(r.roomType)) return r;
+        const smartFallback =
+          primarySpaces[idx % Math.max(1, primarySpaces.length)]?.id ||
+          validRoomTypes[0]?.id ||
+          'living_room';
+        return { ...r, roomType: smartFallback };
+      }),
     }));
   };
 
@@ -624,13 +629,56 @@ export default function PropertyAgentStudioPage() {
     setActiveTab('staging');
   };
 
-  const handleAddEmptyRoomSlot = () => {
+  const handleAddEmptyRoomSlot = (isToilet = false) => {
     if (!activeListing) return;
-    const defaultRt = getRoomTypesForSector(activeListing.sector)[0]?.id || 'living_room';
+    if (isToilet) {
+      const toiletNum =
+        activeListing.rooms.filter((r) => r.roomType === 'bathroom').length + 1;
+      const newToilet: RoomPhoto = {
+        id: `slot-bath-${Date.now()}`,
+        name:
+          activeListing.sector === 'residential'
+            ? `Bathroom / Toilet ${toiletNum}`
+            : `Washroom ${toiletNum}`,
+        roomType: 'bathroom',
+        originalImageUrl: '',
+        includeInTour: true,
+        variants: [],
+        activeVariantId: null,
+        videos: [],
+      };
+      updateActiveListing((l) => ({
+        ...l,
+        toiletCount: l.toiletCount + 1,
+        rooms: [...l.rooms, newToilet],
+      }));
+      setActiveRoomId(newToilet.id);
+      return;
+    }
+
+    // Smartly cycle space types instead of repeating "Living Hall" every time!
+    const nonToilets = getRoomTypesForSector(activeListing.sector).filter(
+      (r) => !r.isToilet && r.id !== 'other_space'
+    );
+    const existingCount = activeListing.rooms.filter(
+      (r) => r.roomType !== 'bathroom'
+    ).length;
+    const pickedMeta =
+      activeListing.sector === 'residential' && existingCount >= 3
+        ? nonToilets.find((r) => r.id === 'common_bedroom') || nonToilets[0]
+        : nonToilets[existingCount % Math.max(1, nonToilets.length)];
+
     const newSlot: RoomPhoto = {
       id: `slot-${Date.now()}`,
-      name: `Space ${activeListing.rooms.length + 1}`,
-      roomType: defaultRt,
+      name:
+        activeListing.sector === 'residential' && pickedMeta?.id === 'common_bedroom'
+          ? `Bedroom ${
+              activeListing.rooms.filter(
+                (r) => r.roomType === 'bedroom' || r.roomType === 'common_bedroom'
+              ).length + 1
+            }`
+          : pickedMeta?.label || `Space ${existingCount + 1}`,
+      roomType: pickedMeta?.id || 'living_room',
       originalImageUrl: '',
       includeInTour: true,
       variants: [],
@@ -638,6 +686,21 @@ export default function PropertyAgentStudioPage() {
       videos: [],
     };
     updateActiveListing((l) => ({ ...l, rooms: [...l.rooms, newSlot] }));
+    setActiveRoomId(newSlot.id);
+  };
+
+  const handleRenameRoom = (roomId: string, newName: string) => {
+    updateActiveListing((l) => ({
+      ...l,
+      rooms: l.rooms.map((r) => (r.id === roomId ? { ...r, name: newName } : r)),
+    }));
+  };
+
+  const handleChangeRoomTypeForSlot = (roomId: string, newType: RoomType) => {
+    updateActiveListing((l) => ({
+      ...l,
+      rooms: l.rooms.map((r) => (r.id === roomId ? { ...r, roomType: newType } : r)),
+    }));
   };
 
   // Facilities upload & delete
@@ -1172,6 +1235,8 @@ export default function PropertyAgentStudioPage() {
             onUploadRoomPhotos={handleUploadPropertyPhotos}
             onUploadPhotoForSlot={handleUploadPhotoForSlot}
             onAddEmptyRoomSlot={handleAddEmptyRoomSlot}
+            onRenameRoom={handleRenameRoom}
+            onChangeRoomTypeForSlot={handleChangeRoomTypeForSlot}
             onDeleteRoom={handleDeleteRoom}
             onUploadFacilities={handleUploadFacilities}
             onRenameFacility={handleRenameFacility}
