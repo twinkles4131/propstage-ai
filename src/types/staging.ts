@@ -60,6 +60,28 @@ export interface StagedVariant {
   aiNotes?: string;
 }
 
+export type VoiceGender = 'female' | 'male';
+
+export type NarrationTone =
+  | 'luxury'
+  | 'warm'
+  | 'energetic'
+  | 'executive'
+  | 'calm';
+
+export interface VoiceOption {
+  id: string;
+  name: string;
+  gender: VoiceGender;
+  description: string;
+}
+
+export interface SuggestedScript {
+  id: string;
+  label: string;
+  script: string;
+}
+
 export interface VideoMockup {
   id: string;
   createdAt: string;
@@ -67,6 +89,7 @@ export interface VideoMockup {
   title: string;
   motionPresetId: string;
   videoUrl: string;
+  hasNarration?: boolean;
   source: 'veo-ai' | 'instant-3d-reel';
   aspectRatio: '16:9' | '9:16';
 }

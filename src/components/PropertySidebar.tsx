@@ -33,6 +33,7 @@ interface PropertySidebarProps {
   listing: PropertyListing;
   activeRoomId: string;
   onSelectRoom: (roomId: string) => void;
+  onChangeAddress: (address: string) => void;
   onChangeSectorAndSubType: (sector: PropertySector, subType: PropertySubType) => void;
   onChangeCounts: (roomCount: number, toiletCount: number, syncSlots: boolean) => void;
   onUploadFloorPlan: (file: File) => Promise<void>;
@@ -52,6 +53,7 @@ export default function PropertySidebar({
   listing,
   activeRoomId,
   onSelectRoom,
+  onChangeAddress,
   onChangeSectorAndSubType,
   onChangeCounts,
   onUploadFloorPlan,
@@ -126,6 +128,17 @@ export default function PropertySidebar({
             ))}
           </select>
           <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#d4af7a]" />
+        </div>
+
+        {/* Property Address Input (used by AI Voice Narration & Listing Context) */}
+        <div>
+          <input
+            type="text"
+            value={listing.address}
+            onChange={(e) => onChangeAddress(e.target.value)}
+            placeholder="Property Address / Area (e.g. 18 Marina Blvd / Bidadari)"
+            className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2.5 py-1.5 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+          />
         </div>
 
         {/* Room / Zone & Toilet Counters + Sync Slots */}

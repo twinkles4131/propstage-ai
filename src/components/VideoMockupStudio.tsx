@@ -16,15 +16,16 @@ import {
   Gauge,
   Loader2,
   MapPin,
+  Mic,
   Monitor,
   Play,
   Smartphone,
   Sparkles,
   Trees,
   Video,
+  Volume2,
 } from 'lucide-react';
 import {
-  getWalkthroughPriority,
   PROPERTY_SECTORS,
   PROPERTY_SUBTYPES,
   VIDEO_MOTION_PRESETS,
@@ -33,9 +34,13 @@ import { ensureImageDataUrl } from '@/lib/image-utils';
 import { buildSquarishRoomBoxMesh } from '@/lib/squarish-room-360';
 import {
   FacilityPhoto,
+  NarrationTone,
   PropertyListing,
   RoomPhoto,
+  SuggestedScript,
   VideoMockup,
+  VoiceGender,
+  VoiceOption,
 } from '@/types/staging';
 
 interface VideoMockupStudioProps {
@@ -48,6 +53,7 @@ interface VideoMockupStudioProps {
   stagedImageUrl: string;
   styleLabel: string;
   propertyTitle: string;
+  onChangeAddress: (address: string) => void;
   onSelectRoom: (roomId: string) => void;
   onToggleRoomInTour: (roomId: string, include: boolean) => void;
   onReorderRoom: (roomId: string, direction: 'up' | 'down') => void;
@@ -91,6 +97,53 @@ const SPIN_SPEED_OPTIONS: {
   },
 ];
 
+const VOICE_OPTIONS: VoiceOption[] = [
+  {
+    id: 'Kore',
+    name: 'Kore — Warm & Polished Consultant',
+    gender: 'female',
+    description: 'Clear, poised female voice ideal for condos, HDBs & offices',
+  },
+  {
+    id: 'Aoede',
+    name: 'Aoede — Luxury Showcase Host',
+    gender: 'female',
+    description: 'Refined, expressive female voice for luxury & penthouse listings',
+  },
+  {
+    id: 'Zephyr',
+    name: 'Zephyr — Bright & Friendly Host',
+    gender: 'female',
+    description: 'Inviting, upbeat female voice great for social Reels & family homes',
+  },
+  {
+    id: 'Charon',
+    name: 'Charon — Deep Prestige & CBD',
+    gender: 'male',
+    description: 'Rich, resonant male baritone for luxury villas & corporate suites',
+  },
+  {
+    id: 'Fenrir',
+    name: 'Fenrir — Calm Executive Advisor',
+    gender: 'male',
+    description: 'Steady, authoritative male voice for commercial & industrial',
+  },
+  {
+    id: 'Puck',
+    name: 'Puck — Energetic Modern Agent',
+    gender: 'male',
+    description: 'Dynamic, engaging male voice for high-energy walkthroughs',
+  },
+];
+
+const TONE_OPTIONS: { id: NarrationTone; label: string }[] = [
+  { id: 'luxury', label: 'Luxury & Prestigious' },
+  { id: 'warm', label: 'Warm & Inviting Home' },
+  { id: 'energetic', label: 'Energetic Social Reel' },
+  { id: 'executive', label: 'Executive & Investment' },
+  { id: 'calm', label: 'Calm Architectural' },
+];
+
 function getRoomActiveMedia(room: RoomPhoto) {
   const realStagedVariants = room.variants.filter((v) => v.stylePresetId !== 'original');
   const activeVar =
@@ -126,6 +179,7 @@ export default function VideoMockupStudio({
   stagedImageUrl,
   styleLabel,
   propertyTitle,
+  onChangeAddress,
   onSelectRoom,
   onToggleRoomInTour,
   onReorderRoom,
@@ -143,6 +197,18 @@ export default function VideoMockupStudio({
   const [includeFacilitiesFinale, setIncludeFacilitiesFinale] = useState(true);
   const [includeWatermark, setIncludeWatermark] = useState(true);
   const [autoEnsure360, setAutoEnsure360] = useState(false);
+
+  // Voice Narration State
+  const [enableNarration, setEnableNarration] = useState<boolean>(true);
+  const [voiceGender, setVoiceGender] = useState<VoiceGender>('female');
+  const [voiceName, setVoiceName] = useState<string>('Kore');
+  const [narrationTone, setNarrationTone] = useState<NarrationTone>('luxury');
+  const [narrationScript, setNarrationScript] = useState<string>('');
+  const [suggestedScripts, setSuggestedScripts] = useState<SuggestedScript[]>([]);
+  const [isSuggestingScript, setIsSuggestingScript] = useState<boolean>(false);
+  const [isGeneratingVoice, setIsGeneratingVoice] = useState<boolean>(false);
+  const [narrationAudioUrl, setNarrationAudioUrl] = useState<string>('');
+  const [cachedAudioKey, setCachedAudioKey] = useState<string>('');
 
   const [isVeoGenerating, setIsVeoGenerating] = useState(false);
   const [veoStatusText, setVeoStatusText] = useState('');
@@ -169,6 +235,14 @@ export default function VideoMockupStudio({
     }
   }, [combinedVideos, selectedCombinedVideoId]);
 
+  // Keep voiceName synced with selected gender
+  useEffect(() => {
+    const genderVoices = VOICE_OPTIONS.filter((v) => v.gender === voiceGender);
+    if (!genderVoices.some((v) => v.id === voiceName)) {
+      setVoiceName(genderVoices[0].id);
+    }
+  }, [voiceGender, voiceName]);
+
   const activeLocationVideo =
     activeRoom.videos.find((v) => v.id === selectedRoomVideoId) ||
     activeRoom.videos[0] ||
@@ -185,7 +259,6 @@ export default function VideoMockupStudio({
   const speedConfig =
     SPIN_SPEED_OPTIONS.find((s) => s.id === spinSpeed) || SPIN_SPEED_OPTIONS[0];
 
-  // Rooms that actually have uploaded photos
   const roomsWithPhotos = allRooms.filter((r) => Boolean(r.originalImageUrl));
   const checkedTourRooms = roomsWithPhotos.filter((r) => r.includeInTour !== false);
 
@@ -194,6 +267,8 @@ export default function VideoMockupStudio({
   const subTypeLabel =
     PROPERTY_SUBTYPES[listing.sector]?.find((st) => st.id === listing.subType)?.label ||
     listing.subType;
+
+  const genderVoiceList = VOICE_OPTIONS.filter((v) => v.gender === voiceGender);
 
   const handleSingleRoom360 = async (roomId: string) => {
     setErrorMsg(null);
@@ -208,24 +283,140 @@ export default function VideoMockupStudio({
   };
 
   /**
-   * Complete Master Video Walkthrough Compiler:
+   * Ask Gemini LLM to suggest 3 tailored voiceover narratives based on Property Address, Sector, Rooms & Tone
+   */
+  const handleSuggestNarratives = async () => {
+    setErrorMsg(null);
+    setIsSuggestingScript(true);
+
+    try {
+      const targetRoomsForScript =
+        tourScope === 'all-rooms' ? checkedTourRooms : [activeRoom];
+      const approxSec =
+        tourScope === 'all-rooms'
+          ? Math.min(75, Math.max(24, targetRoomsForScript.length * 16))
+          : 22;
+
+      const res = await fetch('/api/narration/script', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+        },
+        body: JSON.stringify({
+          propertyTitle,
+          address: listing.address,
+          sector: listing.sector,
+          subType: listing.subType,
+          specs: listing.specs,
+          roomCount: listing.roomCount,
+          toiletCount: listing.toiletCount,
+          roomNames: targetRoomsForScript.map((r) => r.name),
+          facilityNames:
+            tourScope === 'all-rooms' && includeFacilitiesFinale
+              ? facilities.map((f) => f.name)
+              : [],
+          tone: narrationTone,
+          tourScope,
+          targetDurationSec: approxSec,
+        }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Failed to generate suggested scripts.');
+      }
+
+      const list: SuggestedScript[] = data.suggestions || [];
+      setSuggestedScripts(list);
+      if (list[0]?.script) {
+        setNarrationScript(list[0].script);
+      }
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to suggest narrative.');
+    } finally {
+      setIsSuggestingScript(false);
+    }
+  };
+
+  /**
+   * Synthesize Gemini TTS voiceover audio (returns WAV data URL)
+   */
+  const synthesizeVoiceAudio = async (): Promise<string> => {
+    const cleanScript = narrationScript.trim();
+    if (!cleanScript) {
+      throw new Error(
+        'Enter a narration script or click "Suggest by Address (AI)" first.'
+      );
+    }
+
+    const wantedCacheKey = `${voiceName}::${narrationTone}::${cleanScript}`;
+    if (narrationAudioUrl && cachedAudioKey === wantedCacheKey) {
+      return narrationAudioUrl;
+    }
+
+    setIsGeneratingVoice(true);
+    try {
+      const res = await fetch('/api/narration/tts', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
+        },
+        body: JSON.stringify({
+          scriptText: cleanScript,
+          voiceName,
+          tone: narrationTone,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.message || 'Voice synthesis failed.');
+      }
+      setNarrationAudioUrl(data.audioDataUrl);
+      setCachedAudioKey(wantedCacheKey);
+      return data.audioDataUrl as string;
+    } finally {
+      setIsGeneratingVoice(false);
+    }
+  };
+
+  const handlePreviewVoice = async () => {
+    setErrorMsg(null);
+    try {
+      await synthesizeVoiceAudio();
+    } catch (err: unknown) {
+      setErrorMsg(err instanceof Error ? err.message : 'Voice generation error.');
+    }
+  };
+
+  /**
+   * Complete Master Video Walkthrough Compiler with WebAudio Voice Narration Muxing:
    * 1. Floor Plan Intro Slide (if `showFloorPlan` && `listing.floorPlanImageUrl`)
    * 2. Each Selected Room:
    *    - Before & After Staging Side-by-Side (4.6s)
-   *    - Calm Slow Squarish 360° Inside-Room View (24s / 32s / 14s)
+   *    - Calm Slow Squarish 360° Inside-Room View
    * 3. Property Facilities & Exterior Finale (if `showFacilities` && `facilities.length > 0`)
+   * + Synchronized Gemini AI Voice Narration baked directly into the exported video!
    */
   const recordWalkthroughSequence = async (opts: {
     targetRooms: RoomPhoto[];
     showFloorPlan: boolean;
     showFacilities: boolean;
     progressPrefix: string;
-  }): Promise<string> => {
+  }): Promise<{ videoBlobUrl: string; hasNarration: boolean }> => {
     const { targetRooms, showFloorPlan, showFacilities, progressPrefix } = opts;
 
     const validRooms = targetRooms.filter((r) => Boolean(r.originalImageUrl));
     if (validRooms.length === 0) {
       throw new Error('Please upload at least one room photo to record a walkthrough.');
+    }
+
+    // 0. If Voice Narration is enabled & script text is provided, ensure TTS audio is synthesized & decoded!
+    let voiceAudioDataUrl: string | null = null;
+    if (enableNarration && narrationScript.trim()) {
+      setRecordingStatus(`${progressPrefix}Synthesizing ${voiceName} AI voice narration...`);
+      voiceAudioDataUrl = await synthesizeVoiceAudio();
     }
 
     const preparedRooms: Array<{
@@ -285,13 +476,11 @@ export default function VideoMockupStudio({
     const ctx = outCanvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context unavailable.');
 
-    // Preload Floor Plan (optional)
     const floorPlanImg =
       showFloorPlan && listing.floorPlanImageUrl
         ? await loadImage(listing.floorPlanImageUrl).catch(() => null)
         : null;
 
-    // Preload Squarish 3D Room Scenes
     const roomScenes: Array<{
       beforeImg: HTMLImageElement;
       afterImg: HTMLImageElement;
@@ -316,7 +505,6 @@ export default function VideoMockupStudio({
       });
     }
 
-    // Preload Facility Images (optional)
     const loadedFacilities: Array<{ name: string; img: HTMLImageElement }> = [];
     if (showFacilities && facilities.length > 0) {
       for (const fac of facilities) {
@@ -325,18 +513,59 @@ export default function VideoMockupStudio({
       }
     }
 
-    const stream = outCanvas.captureStream(60);
-    const mimeCandidates = [
-      'video/webm;codecs=vp9',
-      'video/webm;codecs=vp8',
-      'video/webm',
-      'video/mp4',
-    ];
+    // Prepare WebAudio track if voiceover audio is present
+    let audioCtx: AudioContext | null = null;
+    let decodedVoiceBuffer: AudioBuffer | null = null;
+    let audioStreamDest: MediaStreamAudioDestinationNode | null = null;
+
+    if (voiceAudioDataUrl) {
+      try {
+        const AudioContextCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        audioCtx = new AudioContextCtor();
+        if (audioCtx.state === 'suspended') {
+          await audioCtx.resume();
+        }
+        const wavRes = await fetch(voiceAudioDataUrl);
+        const wavArrayBuf = await wavRes.arrayBuffer();
+        decodedVoiceBuffer = await audioCtx.decodeAudioData(wavArrayBuf);
+        audioStreamDest = audioCtx.createMediaStreamDestination();
+      } catch {
+        // Gracefully continue without audio track if WebAudio decode fails
+        decodedVoiceBuffer = null;
+        audioStreamDest = null;
+      }
+    }
+
+    const videoStream = outCanvas.captureStream(60);
+    const combinedStream =
+      audioStreamDest && decodedVoiceBuffer
+        ? new MediaStream([
+            ...videoStream.getVideoTracks(),
+            ...audioStreamDest.stream.getAudioTracks(),
+          ])
+        : videoStream;
+
+    const hasAudio = Boolean(audioStreamDest && decodedVoiceBuffer);
+    const mimeCandidates = hasAudio
+      ? [
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm',
+          'video/mp4',
+        ]
+      : [
+          'video/webm;codecs=vp9',
+          'video/webm;codecs=vp8',
+          'video/webm',
+          'video/mp4',
+        ];
     const supportedMime =
       mimeCandidates.find((m) => MediaRecorder.isTypeSupported(m)) || '';
 
     const recorder = new MediaRecorder(
-      stream,
+      combinedStream,
       supportedMime ? { mimeType: supportedMime, videoBitsPerSecond: 7_500_000 } : undefined
     );
 
@@ -424,15 +653,34 @@ export default function VideoMockupStudio({
 
     const floorPlanMs = floorPlanImg ? 4200 : 0;
     const sideBySideMs = 4600;
-    const spinMs = speedConfig.msPerRoom360;
-    const perRoomTotalMs = sideBySideMs + spinMs;
+    let spinMs = speedConfig.msPerRoom360;
     const facilityEachMs = 3800;
     const facilitiesTotalMs = loadedFacilities.length * facilityEachMs;
+
+    // Ensure total video duration is at least (voiceDuration + 1.2s) so voiceover NEVER gets cut off!
+    const baseTotalMs =
+      floorPlanMs + (sideBySideMs + spinMs) * preparedRooms.length + facilitiesTotalMs;
+    const voiceTotalMs = decodedVoiceBuffer ? decodedVoiceBuffer.duration * 1000 + 1200 : 0;
+    if (voiceTotalMs > baseTotalMs && preparedRooms.length > 0) {
+      const extraPerRoom = Math.ceil((voiceTotalMs - baseTotalMs) / preparedRooms.length);
+      spinMs += extraPerRoom;
+    }
+
+    const perRoomTotalMs = sideBySideMs + spinMs;
     const grandTotalMs =
       floorPlanMs + perRoomTotalMs * preparedRooms.length + facilitiesTotalMs;
 
     let cumulativeMs = 0;
     recorder.start();
+
+    // Start playing voiceover into the MediaStream destination (+ subtle monitor playback)
+    let voiceSourceNode: AudioBufferSourceNode | null = null;
+    if (audioCtx && decodedVoiceBuffer && audioStreamDest) {
+      voiceSourceNode = audioCtx.createBufferSource();
+      voiceSourceNode.buffer = decodedVoiceBuffer;
+      voiceSourceNode.connect(audioStreamDest);
+      voiceSourceNode.start(audioCtx.currentTime + 0.35);
+    }
 
     // ── SECTION 1: FLOOR PLAN INTRO SLIDE (IF PRESENT) ──
     if (floorPlanImg) {
@@ -451,7 +699,6 @@ export default function VideoMockupStudio({
           ctx.fillStyle = '#0d1016';
           ctx.fillRect(0, 0, outW, outH);
 
-          // Crisp architectural white card framing the floor plan
           const padX = aspectRatio === '16:9' ? 110 : 40;
           const padTop = 82;
           const padBottom = 140;
@@ -472,7 +719,6 @@ export default function VideoMockupStudio({
             0.96 + ease * 0.04
           );
 
-          // Top badge: Sector + Sub-Type + Counts
           ctx.fillStyle = '#d4af7a';
           ctx.beginPath();
           ctx.roundRect(32, 24, 340, 36, 18);
@@ -725,13 +971,23 @@ export default function VideoMockupStudio({
     }
 
     setRecordingProgress(100);
+    if (voiceSourceNode) {
+      try {
+        voiceSourceNode.stop();
+      } catch {
+        // already ended
+      }
+    }
     recorder.stop();
     const videoBlobUrl = await donePromise;
 
+    if (audioCtx) {
+      audioCtx.close().catch(() => {});
+    }
     roomScenes.forEach((s) => s.disposeBox());
     renderer.dispose();
 
-    return videoBlobUrl;
+    return { videoBlobUrl, hasNarration: hasAudio };
   };
 
   /**
@@ -748,7 +1004,7 @@ export default function VideoMockupStudio({
 
     try {
       const media = getRoomActiveMedia(roomToRecord);
-      const url = await recordWalkthroughSequence({
+      const { videoBlobUrl, hasNarration } = await recordWalkthroughSequence({
         targetRooms: [roomToRecord],
         showFloorPlan: false,
         showFacilities: false,
@@ -758,9 +1014,10 @@ export default function VideoMockupStudio({
         id: `loc360-${Date.now()}`,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         variantId: media.styleLabel,
-        title: `Before/After + 360° · ${roomToRecord.name}`,
+        title: `Before/After + 360° · ${roomToRecord.name}${hasNarration ? ' (Voiced)' : ''}`,
         motionPresetId: 'inside-360',
-        videoUrl: url,
+        videoUrl: videoBlobUrl,
+        hasNarration,
         source: 'instant-3d-reel',
         aspectRatio,
       };
@@ -789,7 +1046,7 @@ export default function VideoMockupStudio({
     setTourScope('all-rooms');
 
     try {
-      const url = await recordWalkthroughSequence({
+      const { videoBlobUrl, hasNarration } = await recordWalkthroughSequence({
         targetRooms: checkedTourRooms,
         showFloorPlan: includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl),
         showFacilities: includeFacilitiesFinale && facilities.length > 0,
@@ -799,6 +1056,7 @@ export default function VideoMockupStudio({
       if (includeFloorPlanSlide && listing.floorPlanImageUrl) parts.push('Floor Plan');
       parts.push(`${checkedTourRooms.length} Spaces`);
       if (includeFacilitiesFinale && facilities.length > 0) parts.push('Facilities');
+      if (hasNarration) parts.push(`${voiceName} Voice`);
 
       const newVid: VideoMockup = {
         id: `combined360-${Date.now()}`,
@@ -806,7 +1064,8 @@ export default function VideoMockupStudio({
         variantId: 'All Rooms 360°',
         title: `All Rooms 360° (${parts.join(' + ')})`,
         motionPresetId: 'inside-360',
-        videoUrl: url,
+        videoUrl: videoBlobUrl,
+        hasNarration,
         source: 'instant-3d-reel',
         aspectRatio,
       };
@@ -904,64 +1163,231 @@ export default function VideoMockupStudio({
     }
   };
 
-  const isBusy = isVeoGenerating || isRecording || generatingPanoRoomId !== null;
-  // Silence unused import lint check if getWalkthroughPriority is only referenced by parent
-  void getWalkthroughPriority;
+  const isBusy =
+    isVeoGenerating ||
+    isRecording ||
+    generatingPanoRoomId !== null ||
+    isSuggestingScript ||
+    isGeneratingVoice;
 
   return (
     <div className="grid h-full grid-cols-1 lg:grid-cols-12 gap-4">
-      {/* Left Video Director Controls (5 cols) */}
-      <div className="lg:col-span-5 flex flex-col gap-3.5 rounded-2xl border border-white/10 bg-[#12151b] p-4 overflow-y-auto">
-        <div className="flex items-center gap-2.5 border-b border-white/8 pb-3">
+      {/* Left Video & Voice Narration Controls (5 cols) */}
+      <div className="lg:col-span-5 flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#12151b] p-4 max-h-[calc(100vh-140px)] overflow-y-auto">
+        <div className="flex items-center gap-2.5 border-b border-white/8 pb-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#d4af7a]/15 text-[#d4af7a]">
             <Clapperboard className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-white">360° & Video Walkthrough Compiler</h3>
+            <h3 className="text-sm font-semibold text-white">360° Video &amp; AI Voiceover Studio</h3>
             <p className="text-[11px] text-neutral-400">
-              Floor Plan → Each Space Before/After + Slow 360° → Facilities
+              Floor Plan → Before/After + Slow 360° → Facilities + Voice Narration
             </p>
           </div>
         </div>
 
-        {/* Walkthrough Tour Scope: Current Room 360° vs All Rooms 360° */}
-        <div>
-          <label className="block text-xs font-medium text-neutral-300 mb-1.5">
-            Walkthrough Tour Scope
-          </label>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => setTourScope('single-room')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 px-3 text-xs font-semibold transition ${
-                tourScope === 'single-room'
-                  ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                  : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Compass className="h-3.5 w-3.5" />
-              Current Room 360°
-            </button>
-            <button
-              type="button"
-              onClick={() => setTourScope('all-rooms')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl border py-2.5 px-3 text-xs font-semibold transition ${
-                tourScope === 'all-rooms'
-                  ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                  : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Building2 className="h-3.5 w-3.5" />
-              All Rooms 360°
-            </button>
+        {/* Walkthrough Tour Scope */}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setTourScope('single-room')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 px-3 text-xs font-semibold transition ${
+              tourScope === 'single-room'
+                ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Current Room 360°
+          </button>
+          <button
+            type="button"
+            onClick={() => setTourScope('all-rooms')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 px-3 text-xs font-semibold transition ${
+              tourScope === 'all-rooms'
+                ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+            }`}
+          >
+            <Building2 className="h-3.5 w-3.5" />
+            All Rooms 360°
+          </button>
+        </div>
+
+        {/* ── AI VOICE NARRATION STUDIO ── */}
+        <div className="rounded-xl border border-[#d4af7a]/30 bg-[#161a24] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableNarration}
+                onChange={(e) => setEnableNarration(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <Mic className="h-3.5 w-3.5 text-[#d4af7a]" />
+              <span>AI Voiceover Narration</span>
+            </label>
+
+            {/* Female / Male Toggle */}
+            <div className="flex items-center rounded-lg border border-white/10 bg-[#0b0d10] p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setVoiceGender('female')}
+                className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                  voiceGender === 'female'
+                    ? 'bg-[#d4af7a] text-[#0b0d10]'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Female
+              </button>
+              <button
+                type="button"
+                onClick={() => setVoiceGender('male')}
+                className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                  voiceGender === 'male'
+                    ? 'bg-[#d4af7a] text-[#0b0d10]'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Male
+              </button>
+            </div>
           </div>
+
+          {enableNarration && (
+            <>
+              {/* Voice Persona + Tone Selectors */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+                    Voice Persona
+                  </label>
+                  <select
+                    value={voiceName}
+                    onChange={(e) => setVoiceName(e.target.value)}
+                    className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2.5 py-1.5 text-xs text-white focus:border-[#d4af7a] focus:outline-none"
+                  >
+                    {genderVoiceList.map((v) => (
+                      <option key={v.id} value={v.id}>
+                        {v.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+                    Speaking Tone
+                  </label>
+                  <select
+                    value={narrationTone}
+                    onChange={(e) => setNarrationTone(e.target.value as NarrationTone)}
+                    className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2.5 py-1.5 text-xs text-white focus:border-[#d4af7a] focus:outline-none"
+                  >
+                    {TONE_OPTIONS.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Property Address Context + Suggest Narrative by LLM */}
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={listing.address}
+                  onChange={(e) => onChangeAddress(e.target.value)}
+                  placeholder="Property Address (e.g. 18 Marina Blvd / Tampines St 61)"
+                  className="flex-1 rounded-lg border border-white/10 bg-[#0b0d10] px-2.5 py-1.5 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleSuggestNarratives}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#d4af7a]/45 bg-[#d4af7a]/15 px-2.5 py-1.5 text-[11px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a]/25 disabled:opacity-50 shrink-0 transition"
+                >
+                  {isSuggestingScript ? (
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-3 w-3 text-[#d4af7a]" />
+                  )}
+                  Suggest Script (AI)
+                </button>
+              </div>
+
+              {/* 3 Suggested Narrative Option Pills (when generated by LLM) */}
+              {suggestedScripts.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {suggestedScripts.map((sug) => {
+                    const isActiveScript = narrationScript.trim() === sug.script.trim();
+                    return (
+                      <button
+                        key={sug.id}
+                        type="button"
+                        onClick={() => setNarrationScript(sug.script)}
+                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition ${
+                          isActiveScript
+                            ? 'border-[#d4af7a] bg-[#d4af7a] text-[#0b0d10]'
+                            : 'border-white/12 bg-[#0b0d10] text-neutral-300 hover:border-[#d4af7a]/50 hover:text-white'
+                        }`}
+                      >
+                        {sug.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Editable / Custom Narrative Textarea */}
+              <textarea
+                rows={3}
+                value={narrationScript}
+                onChange={(e) => setNarrationScript(e.target.value)}
+                placeholder="Click 'Suggest Script (AI)' for address-tailored voiceover options, or type your own custom property narration here..."
+                className="w-full resize-none rounded-lg border border-white/10 bg-[#0b0d10] p-2 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none leading-relaxed"
+              />
+
+              {/* Preview Voice Button + Mini Audio Player */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  disabled={isBusy || !narrationScript.trim()}
+                  onClick={handlePreviewVoice}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/8 px-2.5 py-1.5 text-[11px] font-medium text-white hover:border-[#d4af7a] hover:bg-[#d4af7a]/15 disabled:opacity-45 transition"
+                >
+                  {isGeneratingVoice ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#d4af7a]" />
+                      Synthesizing {voiceName}...
+                    </>
+                  ) : (
+                    <>
+                      <Volume2 className="h-3.5 w-3.5 text-[#d4af7a]" />
+                      Preview {voiceName} Voice
+                    </>
+                  )}
+                </button>
+
+                {narrationAudioUrl && (
+                  <audio
+                    src={narrationAudioUrl}
+                    controls
+                    className="h-7 flex-1 min-w-[160px]"
+                  />
+                )}
+              </div>
+            </>
+          )}
         </div>
 
         {/* 360° Camera Speed Control */}
         <div>
-          <label className="text-xs font-medium text-neutral-300 mb-1.5 flex items-center gap-1.5">
+          <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
             <Gauge className="h-3.5 w-3.5 text-[#d4af7a]" />
-            360° Camera Speed (Slow Like 3D Room View)
+            360° Camera Speed
           </label>
           <div className="grid grid-cols-3 gap-1.5">
             {SPIN_SPEED_OPTIONS.map((opt) => (
@@ -970,7 +1396,7 @@ export default function VideoMockupStudio({
                 type="button"
                 onClick={() => setSpinSpeed(opt.id)}
                 title={opt.desc}
-                className={`rounded-xl border py-2 px-2 text-[11px] font-medium transition text-center ${
+                className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
                   spinSpeed === opt.id
                     ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
                     : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
@@ -995,8 +1421,7 @@ export default function VideoMockupStudio({
               <button
                 type="button"
                 onClick={onAutoSortRoomsForTour}
-                title="Auto-sort in natural Entrance → Living → Kitchen → Bedrooms → Toilets order"
-                className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-1 text-[10px] font-medium text-neutral-200 hover:bg-[#d4af7a]/20 hover:text-[#eed4aa] transition"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-0.5 text-[10px] font-medium text-neutral-200 hover:bg-[#d4af7a]/20 hover:text-[#eed4aa] transition"
               >
                 <ArrowUpDown className="h-3 w-3" />
                 Auto-Order
@@ -1004,7 +1429,6 @@ export default function VideoMockupStudio({
             )}
           </div>
 
-          {/* Step 1 in All Rooms: Floor Plan Intro */}
           {tourScope === 'all-rooms' && (
             <label
               className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] ${
@@ -1030,8 +1454,7 @@ export default function VideoMockupStudio({
             </label>
           )}
 
-          {/* Step 2: Ordered Rooms & Toilets List */}
-          <div className="space-y-1.5 max-h-44 overflow-y-auto pr-0.5">
+          <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
             {allRooms.map((room, idx) => {
               const hasPhoto = Boolean(room.originalImageUrl);
               const media = getRoomActiveMedia(room);
@@ -1087,7 +1510,6 @@ export default function VideoMockupStudio({
                             disabled={idx === 0}
                             onClick={() => onReorderRoom(room.id, 'up')}
                             className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                            title="Move earlier in video"
                           >
                             <ArrowUp className="h-3 w-3" />
                           </button>
@@ -1096,7 +1518,6 @@ export default function VideoMockupStudio({
                             disabled={idx === allRooms.length - 1}
                             onClick={() => onReorderRoom(room.id, 'down')}
                             className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                            title="Move later in video"
                           >
                             <ArrowDown className="h-3 w-3" />
                           </button>
@@ -1136,7 +1557,6 @@ export default function VideoMockupStudio({
             })}
           </div>
 
-          {/* Step 3 in All Rooms: Facilities Finale */}
           {tourScope === 'all-rooms' && (
             <label
               className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] ${
@@ -1163,58 +1583,55 @@ export default function VideoMockupStudio({
           )}
         </div>
 
-        {/* Aspect Ratio */}
-        <div>
-          <label className="block text-xs font-medium text-neutral-300 mb-1.5">
-            Video Format / Platform
-          </label>
-          <div className="grid grid-cols-2 gap-2">
+        {/* Aspect Ratio + Overlays */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={() => setAspectRatio('16:9')}
-              className={`flex items-center justify-center gap-2 rounded-xl border py-2 px-3 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
                 aspectRatio === '16:9'
                   ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
                   : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
               }`}
             >
-              <Monitor className="h-3.5 w-3.5" />
-              16:9 Listing Portal
+              <Monitor className="h-3 w-3" />
+              16:9
             </button>
             <button
               type="button"
               onClick={() => setAspectRatio('9:16')}
-              className={`flex items-center justify-center gap-2 rounded-xl border py-2 px-3 text-xs font-medium transition ${
+              className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
                 aspectRatio === '9:16'
                   ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
                   : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
               }`}
             >
-              <Smartphone className="h-3.5 w-3.5" />
-              9:16 Reels / TikTok
+              <Smartphone className="h-3 w-3" />
+              9:16 Reels
             </button>
           </div>
-        </div>
 
-        <div className="space-y-1">
-          <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={autoEnsure360}
-              onChange={(e) => setAutoEnsure360(e.target.checked)}
-              className="accent-[#d4af7a] rounded"
-            />
-            Also generate Gemini AI rear entry wall before recording (optional)
-          </label>
-          <label className="flex items-center gap-2 text-xs text-neutral-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeWatermark}
-              onChange={(e) => setIncludeWatermark(e.target.checked)}
-              className="accent-[#d4af7a] rounded"
-            />
-            Include property &amp; space title overlay
-          </label>
+          <div className="flex items-center gap-3 text-[11px] text-neutral-300">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={autoEnsure360}
+                onChange={(e) => setAutoEnsure360(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              AI Rear Wall
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeWatermark}
+                onChange={(e) => setIncludeWatermark(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              Titles
+            </label>
+          </div>
         </div>
 
         {errorMsg && (
@@ -1242,7 +1659,7 @@ export default function VideoMockupStudio({
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#d4af7a] via-[#e5c799] to-[#c99e63] px-4 py-3 text-xs font-semibold text-[#0b0d10] shadow-lg hover:brightness-105 disabled:opacity-55 transition cursor-pointer"
             >
               <Compass className="h-4 w-4" />
-              Record Current Room 360° ({activeRoom.name})
+              Record Current Room 360°{enableNarration && narrationScript.trim() ? ' + Voice' : ''}
             </button>
           ) : (
             <button
@@ -1252,7 +1669,7 @@ export default function VideoMockupStudio({
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#d4af7a] via-[#e5c799] to-[#c99e63] px-4 py-3 text-xs font-semibold text-[#0b0d10] shadow-lg hover:brightness-105 disabled:opacity-55 transition cursor-pointer"
             >
               <Building2 className="h-4 w-4" />
-              Compile All Rooms 360° Walkthrough
+              Compile All Rooms 360°{enableNarration && narrationScript.trim() ? ' + Voiceover' : ''}
             </button>
           )}
 
@@ -1324,7 +1741,7 @@ export default function VideoMockupStudio({
               <p className="text-sm font-semibold text-white">
                 {isVeoGenerating
                   ? 'Google Veo 3.1 Video Synthesis'
-                  : 'Compiling Property Walkthrough Video'}
+                  : 'Compiling Walkthrough & Voiceover'}
               </p>
               <p className="text-xs text-neutral-400 leading-relaxed">
                 {isVeoGenerating ? veoStatusText : recordingStatus}
@@ -1386,7 +1803,7 @@ export default function VideoMockupStudio({
                     {facilities.length > 0 && includeFacilitiesFinale ? (
                       <strong> → {facilities.length} Facilities</strong>
                     ) : null}
-                    .
+                    {enableNarration ? <strong> + AI Voiceover</strong> : null}.
                   </p>
                 </>
               ) : (
@@ -1396,8 +1813,8 @@ export default function VideoMockupStudio({
                     <span className="text-[#e6c896]">{activeRoom.name}</span>
                   </p>
                   <p className="text-xs text-neutral-400 leading-relaxed">
-                    Shows <strong>Before &amp; After Staging</strong> followed by a calm, slow
-                    squarish 360° inside-room tour matching 2. 3D Room View.
+                    Shows <strong>Before &amp; After Staging</strong> + slow squarish 360° view
+                    {enableNarration ? ' with synchronized AI voiceover narration' : ''}.
                   </p>
                 </>
               )}
@@ -1422,7 +1839,11 @@ export default function VideoMockupStudio({
                       : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
                   }`}
                 >
-                  <Film className="h-3.5 w-3.5 text-[#d4af7a] shrink-0" />
+                  {v.hasNarration ? (
+                    <Mic className="h-3.5 w-3.5 text-[#d4af7a] shrink-0" />
+                  ) : (
+                    <Film className="h-3.5 w-3.5 text-[#d4af7a] shrink-0" />
+                  )}
                   <div>
                     <div className="text-xs font-medium">{v.title}</div>
                     <div className="text-[10px] text-neutral-400">
@@ -1451,7 +1872,11 @@ export default function VideoMockupStudio({
                       : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
                   }`}
                 >
-                  <Building2 className="h-3.5 w-3.5 text-[#d4af7a] shrink-0" />
+                  {v.hasNarration ? (
+                    <Mic className="h-3.5 w-3.5 text-[#d4af7a] shrink-0" />
+                  ) : (
+                    <Building2 className="h-3.5 w-3.5 text-[#d4af7a] shrink-0" />
+                  )}
                   <div>
                     <div className="text-xs font-medium">{v.title}</div>
                     <div className="text-[10px] text-neutral-400">

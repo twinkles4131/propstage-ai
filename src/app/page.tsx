@@ -359,6 +359,10 @@ export default function PropertyAgentStudioPage() {
     }));
   };
 
+  const handleChangeAddress = (address: string) => {
+    updateActiveListing((l) => ({ ...l, address }));
+  };
+
   // Change sector & subtype on active listing
   const handleChangeSectorAndSubType = (sector: PropertySector, subType: PropertySubType) => {
     const validRoomTypes = getRoomTypesForSector(sector);
@@ -1152,6 +1156,7 @@ export default function PropertyAgentStudioPage() {
             listing={activeListing}
             activeRoomId={activeRoom?.id || ''}
             onSelectRoom={setActiveRoomId}
+            onChangeAddress={handleChangeAddress}
             onChangeSectorAndSubType={handleChangeSectorAndSubType}
             onChangeCounts={handleChangeCounts}
             onUploadFloorPlan={handleUploadFloorPlan}
@@ -1309,6 +1314,7 @@ export default function PropertyAgentStudioPage() {
                   stagedImageUrl={activeVariant?.imageUrl || activeRoom.originalImageUrl}
                   styleLabel={activeVariant?.styleLabel || 'Original Unstaged'}
                   propertyTitle={activeListing.title}
+                  onChangeAddress={handleChangeAddress}
                   onSelectRoom={setActiveRoomId}
                   onToggleRoomInTour={handleToggleRoomInTour}
                   onReorderRoom={handleReorderRoom}
