@@ -363,6 +363,10 @@ export default function PropertyAgentStudioPage() {
     updateActiveListing((l) => ({ ...l, address }));
   };
 
+  const handleChangeCustomSubTypeLabel = (val: string) => {
+    updateActiveListing((l) => ({ ...l, customSubTypeLabel: val }));
+  };
+
   // Change sector & subtype on active listing
   const handleChangeSectorAndSubType = (sector: PropertySector, subType: PropertySubType) => {
     const validRoomTypes = getRoomTypesForSector(sector);
@@ -755,6 +759,7 @@ export default function PropertyAgentStudioPage() {
           roomImageDataUrl: encodedRoomImage,
           sector: activeListing.sector,
           subType: activeListing.subType,
+          customSubTypeLabel: activeListing.customSubTypeLabel || '',
           roomType: activeRoom.roomType,
           stylePresetId: selectedPresetId,
           customStylePrompt: customPrompt,
@@ -1158,6 +1163,7 @@ export default function PropertyAgentStudioPage() {
             onSelectRoom={setActiveRoomId}
             onChangeAddress={handleChangeAddress}
             onChangeSectorAndSubType={handleChangeSectorAndSubType}
+            onChangeCustomSubTypeLabel={handleChangeCustomSubTypeLabel}
             onChangeCounts={handleChangeCounts}
             onUploadFloorPlan={handleUploadFloorPlan}
             onRemoveFloorPlan={handleRemoveFloorPlan}
@@ -1268,7 +1274,9 @@ export default function PropertyAgentStudioPage() {
                   <StagingControlPanel
                     sector={activeListing.sector}
                     subType={activeListing.subType}
+                    customSubTypeLabel={activeListing.customSubTypeLabel || ''}
                     onChangeSectorAndSubType={handleChangeSectorAndSubType}
+                    onChangeCustomSubTypeLabel={handleChangeCustomSubTypeLabel}
                     roomType={activeRoom.roomType}
                     onChangeRoomType={(rt) =>
                       updateActiveRoom((r) => ({ ...r, roomType: rt }))

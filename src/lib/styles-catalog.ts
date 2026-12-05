@@ -10,9 +10,10 @@ export const PROPERTY_SECTORS: {
   label: string;
   shortDesc: string;
 }[] = [
-  { id: 'residential', label: 'Residential', shortDesc: 'HDB · Condo · Landed' },
-  { id: 'commercial', label: 'Commercial', shortDesc: 'Office · Retail · F&B · Shophouse' },
-  { id: 'industrial', label: 'Industrial', shortDesc: 'B1 · B2 · Warehouse · Lab' },
+  { id: 'residential', label: 'Residential', shortDesc: 'HDB · Condo · Landed · Others' },
+  { id: 'commercial', label: 'Commercial', shortDesc: 'Office · Retail · F&B · Others' },
+  { id: 'industrial', label: 'Industrial', shortDesc: 'B1 · B2 · Warehouse · Others' },
+  { id: 'others', label: 'Others', shortDesc: 'Hospitality · Event · Custom' },
 ];
 
 export const PROPERTY_SUBTYPES: Record<
@@ -34,6 +35,11 @@ export const PROPERTY_SUBTYPES: Record<
       id: 'landed',
       label: 'Landed (Terrace / Semi-D / Bungalow)',
       contextHint: 'Spacious landed residential home (Terrace, Semi-Detached, or Bungalow)',
+    },
+    {
+      id: 'resi_others',
+      label: 'Others (Walk-up / Co-Living / Serviced Apt)',
+      contextHint: 'Specialized residential living space',
     },
   ],
   commercial: [
@@ -62,6 +68,11 @@ export const PROPERTY_SUBTYPES: Record<
       label: 'Medical / Wellness / Aesthetic Clinic',
       contextHint: 'Commercial healthcare, dental, or wellness aesthetic clinic',
     },
+    {
+      id: 'comm_others',
+      label: 'Others (Fitness / Tuition / Event / Salon)',
+      contextHint: 'Specialized commercial business space',
+    },
   ],
   industrial: [
     {
@@ -89,8 +100,29 @@ export const PROPERTY_SUBTYPES: Record<
       label: 'Industrial Showroom / Studio Loft',
       contextHint: 'B1 industrial client showroom & creative studio',
     },
+    {
+      id: 'ind_others',
+      label: 'Others (Food Factory / Cold Room / Workshop)',
+      contextHint: 'Specialized industrial facility',
+    },
+  ],
+  others: [
+    {
+      id: 'other_custom',
+      label: 'Others (Hospitality / Mixed-Use / Custom)',
+      contextHint: 'Custom specialized property space',
+    },
   ],
 };
+
+export function isOtherSubType(subType: PropertySubType): boolean {
+  return (
+    subType === 'resi_others' ||
+    subType === 'comm_others' ||
+    subType === 'ind_others' ||
+    subType === 'other_custom'
+  );
+}
 
 export interface SpaceTypeMeta {
   id: RoomType;
@@ -114,9 +146,15 @@ export const ROOM_TYPES: SpaceTypeMeta[] = [
   {
     id: 'bathroom',
     label: 'Bathroom / Toilet / Washroom',
-    sectors: ['residential', 'commercial', 'industrial'],
+    sectors: ['residential', 'commercial', 'industrial', 'others'],
     walkthroughOrder: 90,
     isToilet: true,
+  },
+  {
+    id: 'other_space',
+    label: 'Others / Custom Space',
+    sectors: ['residential', 'commercial', 'industrial', 'others'],
+    walkthroughOrder: 68,
   },
 
   // Commercial
@@ -138,6 +176,7 @@ export const ROOM_TYPES: SpaceTypeMeta[] = [
 ];
 
 export function getRoomTypesForSector(sector: PropertySector): SpaceTypeMeta[] {
+  if (sector === 'others') return ROOM_TYPES;
   return ROOM_TYPES.filter((r) => r.sectors.includes(sector));
 }
 
@@ -194,6 +233,8 @@ export const ROOM_FURNITURE_GUIDES: Record<RoomType, string> = {
     'Furnish strictly as an Industrial Loft Client Showroom: architectural display pedestals, collaborative client lounge table & seating, track spotlighting, and polished industrial concrete/epoxy appeal.',
   loading_bay:
     'Stage strictly as a clean, well-organized Industrial Staging & Loading Area: neat pallet staging zone, clean safety floor markings, and clear vehicular/roller-shutter access.',
+  other_space:
+    'Furnish and stage appropriately for the uploaded architectural space and custom property description while strictly preserving all walls, windows, flooring, and camera orientation.',
 };
 
 export const STAGING_STYLE_PRESETS: StagingStylePreset[] = [
@@ -416,6 +457,7 @@ export const STAGING_STYLE_PRESETS: StagingStylePreset[] = [
 ];
 
 export function getPresetsForSector(sector: PropertySector): StagingStylePreset[] {
+  if (sector === 'others') return STAGING_STYLE_PRESETS;
   return STAGING_STYLE_PRESETS.filter((p) => p.sectors.includes(sector));
 }
 

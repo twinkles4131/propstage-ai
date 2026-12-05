@@ -33,6 +33,7 @@ export async function POST(req: NextRequest) {
       roomImageDataUrl,
       sector = 'residential',
       subType = 'condo',
+      customSubTypeLabel = '',
       roomType = 'living_room',
       stylePresetId = 'modern-minimalist',
       customStylePrompt = '',
@@ -41,6 +42,7 @@ export async function POST(req: NextRequest) {
       roomImageDataUrl: string;
       sector?: PropertySector;
       subType?: PropertySubType;
+      customSubTypeLabel?: string;
       roomType?: RoomType;
       stylePresetId?: string;
       customStylePrompt?: string;
@@ -53,9 +55,10 @@ export async function POST(req: NextRequest) {
 
     const roomImage = parseDataUrl(roomImageDataUrl);
     const roomLabel = ROOM_TYPES.find((r) => r.id === roomType)?.label || 'Interior Space';
-    const subTypeContext =
-      PROPERTY_SUBTYPES[sector]?.find((st) => st.id === subType)?.contextHint ||
-      `${sector} property`;
+    const subTypeContext = customSubTypeLabel.trim()
+      ? `${sector} property (${customSubTypeLabel.trim()})`
+      : PROPERTY_SUBTYPES[sector]?.find((st) => st.id === subType)?.contextHint ||
+        `${sector} property`;
     const roomFurnitureGuide =
       stylePresetId === 'declutter-empty'
         ? 'Remove all movable furniture and clutter to reveal a clean, empty room.'

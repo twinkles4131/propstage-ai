@@ -17,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import {
+  isOtherSubType,
   PROPERTY_SECTORS,
   PROPERTY_SUBTYPES,
   ROOM_TYPES,
@@ -35,6 +36,7 @@ interface PropertySidebarProps {
   onSelectRoom: (roomId: string) => void;
   onChangeAddress: (address: string) => void;
   onChangeSectorAndSubType: (sector: PropertySector, subType: PropertySubType) => void;
+  onChangeCustomSubTypeLabel: (val: string) => void;
   onChangeCounts: (roomCount: number, toiletCount: number, syncSlots: boolean) => void;
   onUploadFloorPlan: (file: File) => Promise<void>;
   onRemoveFloorPlan: () => void;
@@ -55,6 +57,7 @@ export default function PropertySidebar({
   onSelectRoom,
   onChangeAddress,
   onChangeSectorAndSubType,
+  onChangeCustomSubTypeLabel,
   onChangeCounts,
   onUploadFloorPlan,
   onRemoveFloorPlan,
@@ -116,7 +119,7 @@ export default function PropertySidebar({
           </div>
         </div>
 
-        {/* Dropdown 2: Sub-Category (HDB / Condo / Landed, Office / Retail / F&B, B1 / B2 / Warehouse) */}
+        {/* Dropdown 2: Sub-Category */}
         <div>
           <label className="block text-[10px] font-medium text-neutral-400 mb-1">
             2. Sub-Category ({PROPERTY_SECTORS.find((s) => s.id === listing.sector)?.label})
@@ -138,6 +141,19 @@ export default function PropertySidebar({
             <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#d4af7a]" />
           </div>
         </div>
+
+        {/* Custom Type Input when "Others" is selected */}
+        {isOtherSubType(listing.subType) && (
+          <div>
+            <input
+              type="text"
+              value={listing.customSubTypeLabel || ''}
+              onChange={(e) => onChangeCustomSubTypeLabel(e.target.value)}
+              placeholder="Specify type (e.g. Pilates Studio, Co-Living, Food Factory...)"
+              className="w-full rounded-lg border border-[#d4af7a]/45 bg-[#0b0d10] px-2.5 py-1.5 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+            />
+          </div>
+        )}
 
         {/* Property Address Input (used by AI Voice Narration & Listing Context) */}
         <div>

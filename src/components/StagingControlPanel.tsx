@@ -14,6 +14,7 @@ import {
 import {
   getPresetsForSector,
   getRoomTypesForSector,
+  isOtherSubType,
   PROPERTY_SECTORS,
   PROPERTY_SUBTYPES,
 } from '@/lib/styles-catalog';
@@ -22,7 +23,9 @@ import { PropertySector, PropertySubType, RoomType } from '@/types/staging';
 interface StagingControlPanelProps {
   sector: PropertySector;
   subType: PropertySubType;
+  customSubTypeLabel: string;
   onChangeSectorAndSubType: (sector: PropertySector, subType: PropertySubType) => void;
+  onChangeCustomSubTypeLabel: (val: string) => void;
   roomType: RoomType;
   onChangeRoomType: (rt: RoomType) => void;
   selectedPresetId: string;
@@ -56,12 +59,20 @@ const QUICK_CHIPS_BY_SECTOR: Record<PropertySector, string[]> = {
     '5000K LED High-Bay Lights',
     'ESD Modular Workbenches',
   ],
+  others: [
+    'Warm Architectural Lighting',
+    'Natural Oak & Stone',
+    'Clean Minimalist Fit-Out',
+    'Indoor Greenery',
+  ],
 };
 
 export default function StagingControlPanel({
   sector,
   subType,
+  customSubTypeLabel,
   onChangeSectorAndSubType,
+  onChangeCustomSubTypeLabel,
   roomType,
   onChangeRoomType,
   selectedPresetId,
@@ -159,6 +170,18 @@ export default function StagingControlPanel({
             <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#d4af7a]" />
           </div>
         </div>
+
+        {isOtherSubType(subType) && (
+          <div className="sm:col-span-2">
+            <input
+              type="text"
+              value={customSubTypeLabel}
+              onChange={(e) => onChangeCustomSubTypeLabel(e.target.value)}
+              placeholder="Specify custom property type (e.g. Pilates Studio, Boutique Hotel, Food Factory)..."
+              className="w-full rounded-lg border border-[#d4af7a]/45 bg-[#0b0d10] px-2.5 py-1.5 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+            />
+          </div>
+        )}
       </div>
 
       {/* Space / Zone Type (filtered dynamically by Residential / Commercial / Industrial) */}

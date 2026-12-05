@@ -1,13 +1,27 @@
-export type PropertySector = 'residential' | 'commercial' | 'industrial';
+export type PropertySector = 'residential' | 'commercial' | 'industrial' | 'others';
 
-export type ResidentialSubType = 'hdb' | 'condo' | 'landed';
-export type CommercialSubType = 'office' | 'retail' | 'fnb' | 'shophouse' | 'medical';
-export type IndustrialSubType = 'b1_light' | 'b2_heavy' | 'warehouse' | 'rnd_lab' | 'showroom';
+export type ResidentialSubType = 'hdb' | 'condo' | 'landed' | 'resi_others';
+export type CommercialSubType =
+  | 'office'
+  | 'retail'
+  | 'fnb'
+  | 'shophouse'
+  | 'medical'
+  | 'comm_others';
+export type IndustrialSubType =
+  | 'b1_light'
+  | 'b2_heavy'
+  | 'warehouse'
+  | 'rnd_lab'
+  | 'showroom'
+  | 'ind_others';
+export type OtherSectorSubType = 'other_custom';
 
 export type PropertySubType =
   | ResidentialSubType
   | CommercialSubType
-  | IndustrialSubType;
+  | IndustrialSubType
+  | OtherSectorSubType;
 
 export type RoomType =
   // Residential spaces
@@ -34,7 +48,8 @@ export type RoomType =
   | 'rnd_cleanroom'
   | 'mezzanine_office'
   | 'industrial_showroom'
-  | 'loading_bay';
+  | 'loading_bay'
+  | 'other_space';
 
 export interface StagingStylePreset {
   id: string;
@@ -119,6 +134,7 @@ export interface PropertyListing {
   title: string;
   sector: PropertySector;
   subType: PropertySubType;
+  customSubTypeLabel?: string;
   address: string;
   specs: string;
   roomCount: number;
