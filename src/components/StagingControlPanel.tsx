@@ -1,0 +1,314 @@
+'use client';
+
+import React, { useRef } from 'react';
+import {
+  ChevronDown,
+  ImagePlus,
+  Loader2,
+  Palette,
+  PenLine,
+  Sparkles,
+  Trash2,
+  Wand2,
+} from 'lucide-react';
+import { ROOM_TYPES, STAGING_STYLE_PRESETS } from '@/lib/styles-catalog';
+import { RoomType } from '@/types/staging';
+
+interface StagingControlPanelProps {
+  roomType: RoomType;
+  onChangeRoomType: (rt: RoomType) => void;
+  selectedPresetId: string;
+  onChangePresetId: (id: string) => void;
+  customPrompt: string;
+  onChangeCustomPrompt: (val: string) => void;
+  referenceImageUrl: string;
+  onChangeReferenceImage: (dataUrl: string) => void;
+  isGenerating: boolean;
+  onGenerateStaging: () => void;
+  errorMessage: string | null;
+  onOpenApiKeyModal: () => void;
+}
+
+const CATEGORIES = ['Contemporary', 'Warm & Natural', 'Luxury & Classic', 'Utility'] as const;
+
+export default function StagingControlPanel({
+  roomType,
+  onChangeRoomType,
+  selectedPresetId,
+  onChangePresetId,
+  customPrompt,
+  onChangeCustomPrompt,
+  referenceImageUrl,
+  onChangeReferenceImage,
+  isGenerating,
+  onGenerateStaging,
+  errorMessage,
+  onOpenApiKeyModal,
+}: StagingControlPanelProps) {
+  const refInputRef = useRef<HTMLInputElement | null>(null);
+
+  const selectedPreset = STAGING_STYLE_PRESETS.find((p) => p.id === selectedPresetId);
+
+  const handleRefFile = (file?: File | null) => {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        onChangeReferenceImage(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  return (
+    <aside className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#12151b] p-4 h-full overflow-y-auto">
+      <div className="flex items-center justify-between border-b border-white/8 pb-3">
+        <div className="flex items-center gap-2">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#d4af7a]/15 text-[#d4af7a]">
+            <Palette className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-white">Virtual Staging Studio</h2>
+            <p className="text-[11px] text-neutral-400">
+              Combine preset, custom prompt, or example image
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Room Space Type */}
+      <div>
+        <label className="block text-xs font-medium text-neutral-300 mb-1.5">
+          Room / Space Type
+        </label>
+        <div className="relative">
+          <select
+            value={roomType}
+            onChange={(e) => onChangeRoomType(e.target.value as RoomType)}
+            className="w-full appearance-none rounded-xl border border-white/12 bg-[#0b0d10] py-2.5 pl-3.5 pr-9 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
+          >
+            {ROOM_TYPES.map((rt) => (
+              <option key={rt.id} value={rt.id}>
+                {rt.label}
+              </option>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
+        </div>
+      </div>
+
+      {/* 1. DROPDOWN LIST SELECTION OF STAGING STYLES */}
+      <div className="space-y-2.5 rounded-xl border border-white/8 bg-[#171b23]/70 p-3">
+        <div className="flex items-center justify-between">
+          <label className="text-xs font-semibold text-white flex items-center gap-1.5">
+            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#d4af7a]/20 text-[10px] font-bold text-[#d4af7a]">
+              1
+            </span>
+            Select Staging Style (Dropdown)
+          </label>
+          <span className="text-[10px] text-neutral-400">12 Designer Presets</span>
+        </div>
+
+        <div className="relative">
+          <select
+            value={selectedPresetId}
+            onChange={(e) => onChangePresetId(e.target.value)}
+            className="w-full appearance-none rounded-xl border border-[#d4af7a]/35 bg-[#0b0d10] py-2.5 pl-3.5 pr-9 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
+          >
+            <option value="custom">✨ Custom Prompt / Example Photo Only (No Preset)</option>
+            {CATEGORIES.map((category) => (
+              <optgroup key={category} label={`── ${category} ──`}>
+                {STAGING_STYLE_PRESETS.filter((p) => p.category === category).map((preset) => (
+                  <option key={preset.id} value={preset.id}>
+                    {preset.name} — {preset.tagline}
+                  </option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#d4af7a]" />
+        </div>
+
+        {/* Active Style Swatch & Highlights Preview */}
+        {selectedPreset && selectedPresetId !== 'custom' && (
+          <div className="rounded-lg border border-white/6 bg-[#0b0d10]/80 p-2.5 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[11px] font-medium text-neutral-200">
+                {selectedPreset.tagline}
+              </span>
+              <div className="flex items-center -space-x-1 shrink-0">
+                {selectedPreset.palette.map((hex, i) => (
+                  <span
+                    key={i}
+                    className="h-4 w-4 rounded-full border border-black/60 shadow-sm"
+                    style={{ backgroundColor: hex }}
+                    title={hex}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {selectedPreset.highlights.map((tag) => (
+                <span
+                  key={tag}
+                  className="rounded-md bg-white/6 px-2 py-0.5 text-[10px] text-neutral-300"
+                >
+                  {tag}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 2. CUSTOM TYPED STYLE / SPECIFIC INSTRUCTIONS */}
+      <div className="space-y-2 rounded-xl border border-white/8 bg-[#171b23]/70 p-3">
+        <div className="flex items-center justify-between">
+          <label className="text-xs font-semibold text-white flex items-center gap-1.5">
+            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#d4af7a]/20 text-[10px] font-bold text-[#d4af7a]">
+              2
+            </span>
+            Type Custom Style or Details
+          </label>
+          <PenLine className="h-3.5 w-3.5 text-neutral-400" />
+        </div>
+        <textarea
+          rows={3}
+          value={customPrompt}
+          onChange={(e) => onChangeCustomPrompt(e.target.value)}
+          placeholder="e.g. Warm Bali boutique villa style with curved olive-green boucle sofa, walnut dining table, and warm sunset lighting..."
+          className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0d10] p-2.5 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none leading-relaxed"
+        />
+        {/* Quick Prompt Chips */}
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            'Warm Golden-Hour Lighting',
+            'Curved Bouclé Sofa',
+            'Indoor Olive Tree',
+            'Kid-Friendly Family Setup',
+          ].map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              onClick={() =>
+                onChangeCustomPrompt(
+                  customPrompt.trim() ? `${customPrompt.trim()}, ${chip.toLowerCase()}` : chip
+                )
+              }
+              className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-neutral-300 hover:border-[#d4af7a]/50 hover:text-white transition"
+            >
+              + {chip}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 3. UPLOAD EXAMPLE / REFERENCE PHOTO TO FOLLOW */}
+      <div className="space-y-2 rounded-xl border border-white/8 bg-[#171b23]/70 p-3">
+        <div className="flex items-center justify-between">
+          <label className="text-xs font-semibold text-white flex items-center gap-1.5">
+            <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#d4af7a]/20 text-[10px] font-bold text-[#d4af7a]">
+              3
+            </span>
+            Upload Example Style Photo
+          </label>
+          <span className="text-[10px] text-[#d4af7a]">Style Transfer</span>
+        </div>
+
+        <input
+          ref={refInputRef}
+          type="file"
+          accept="image/*"
+          onChange={(e) => {
+            handleRefFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+          className="hidden"
+        />
+
+        {referenceImageUrl ? (
+          <div className="relative overflow-hidden rounded-xl border border-[#d4af7a]/45 bg-[#0b0d10]">
+            <img
+              src={referenceImageUrl}
+              alt="Style Reference Example"
+              className="h-28 w-full object-cover"
+            />
+            <div className="flex items-center justify-between bg-black/75 px-2.5 py-1.5 text-[11px]">
+              <span className="text-[#e6c896] font-medium truncate">
+                ✓ Matching example furniture & palette
+              </span>
+              <button
+                type="button"
+                onClick={() => onChangeReferenceImage('')}
+                className="inline-flex items-center gap-1 text-rose-400 hover:text-rose-300 shrink-0 ml-2"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Remove
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div
+            onClick={() => refInputRef.current?.click()}
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              handleRefFile(e.dataTransfer.files?.[0]);
+            }}
+            className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-white/15 bg-[#0b0d10]/70 px-3 py-4 text-center hover:border-[#d4af7a]/60 hover:bg-[#d4af7a]/5 transition"
+          >
+            <ImagePlus className="h-5 w-5 text-[#d4af7a]" />
+            <p className="text-xs font-medium text-neutral-200">
+              Drop or upload an inspiration / showflat photo
+            </p>
+            <p className="text-[10px] text-neutral-500">
+              AI will match its furniture style, colors & textures in your room
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Error Notice */}
+      {errorMessage && (
+        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-200 space-y-2">
+          <p className="leading-relaxed">{errorMessage}</p>
+          {errorMessage.toLowerCase().includes('api key') && (
+            <button
+              type="button"
+              onClick={onOpenApiKeyModal}
+              className="rounded-lg bg-rose-500/25 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500/40 transition"
+            >
+              Connect Gemini API Key →
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* Primary Generate Button */}
+      <div className="mt-auto pt-1">
+        <button
+          type="button"
+          disabled={isGenerating}
+          onClick={onGenerateStaging}
+          className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#d4af7a] via-[#e5c799] to-[#c99e63] px-4 py-3 text-sm font-semibold text-[#0b0d10] shadow-lg shadow-[#d4af7a]/15 hover:brightness-105 disabled:opacity-60 transition cursor-pointer"
+        >
+          {isGenerating ? (
+            <>
+              <Loader2 className="h-4 w-4 animate-spin" />
+              Staging Property with Gemini AI...
+            </>
+          ) : (
+            <>
+              <Wand2 className="h-4 w-4" />
+              Generate Virtual Staging
+            </>
+          )}
+        </button>
+        <p className="mt-2 flex items-center justify-center gap-1 text-[10px] text-neutral-500">
+          <Sparkles className="h-3 w-3 text-[#d4af7a]" />
+          Preserves original walls, windows, flooring & camera perspective
+        </p>
+      </div>
+    </aside>
+  );
+}

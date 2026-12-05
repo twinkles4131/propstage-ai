@@ -1,0 +1,184 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { createGeminiClient, parseDataUrl, resolveApiKey } from '@/lib/gemini-server';
+import {
+  ROOM_FURNITURE_GUIDES,
+  ROOM_TYPES,
+  STAGING_STYLE_PRESETS,
+} from '@/lib/styles-catalog';
+import { RoomType } from '@/types/staging';
+
+const IMAGE_MODELS = [
+  'gemini-3-pro-image-preview',
+  'gemini-2.5-flash-image',
+  'gemini-2.0-flash-exp-image-generation',
+];
+
+export async function POST(req: NextRequest) {
+  try {
+    const apiKey = resolveApiKey(req);
+    if (!apiKey) {
+      return NextResponse.json(
+        {
+          error: 'MISSING_API_KEY',
+          message:
+            'No Google Gemini API key found. Click "API Key" in the top bar to paste your key, or set GEMINI_API_KEY in .env.local.',
+        },
+        { status: 401 }
+      );
+    }
+
+    const body = await req.json();
+    const {
+      roomImageDataUrl,
+      roomType = 'living_room',
+      stylePresetId = 'modern-minimalist',
+      customStylePrompt = '',
+      referenceImageDataUrl = '',
+    } = body as {
+      roomImageDataUrl: string;
+      roomType?: RoomType;
+      stylePresetId?: string;
+      customStylePrompt?: string;
+      referenceImageDataUrl?: string;
+    };
+
+    if (!roomImageDataUrl) {
+      return NextResponse.json({ error: 'Room image is required.' }, { status: 400 });
+    }
+
+    const roomImage = parseDataUrl(roomImageDataUrl);
+    const roomLabel = ROOM_TYPES.find((r) => r.id === roomType)?.label || 'Interior Room';
+    const roomFurnitureGuide =
+      stylePresetId === 'declutter-empty'
+        ? 'Remove all movable furniture and clutter to reveal a clean, empty room.'
+        : ROOM_FURNITURE_GUIDES[roomType] || ROOM_FURNITURE_GUIDES.living_room;
+    const preset = STAGING_STYLE_PRESETS.find((s) => s.id === stylePresetId);
+
+    const styleInstructions: string[] = [];
+    if (preset && stylePresetId !== 'custom') {
+      styleInstructions.push(`Selected Interior Style (${preset.name}): ${preset.promptDirective}`);
+    }
+    if (customStylePrompt.trim()) {
+      styleInstructions.push(
+        `Custom Agent Styling Instructions: ${customStylePrompt.trim()}`
+      );
+    }
+    if (referenceImageDataUrl) {
+      styleInstructions.push(
+        `Reference Example Image Provided (Image 2): Closely match the interior design aesthetic, material textures, color palette, lighting mood, and decor language shown in Image 2, adapting it naturally to furnish Image 1 as a ${roomLabel}. Do NOT copy the room architecture or window placement of Image 2.`
+      );
+    }
+
+    if (styleInstructions.length === 0) {
+      styleInstructions.push(
+        'Style the room in a contemporary luxury real-estate staging aesthetic with cohesive neutral furniture and warm natural daylight.'
+      );
+    }
+
+    const prompt = [
+      `You are an elite real-estate virtual staging photo editor performing IN-PLACE image editing on Image 1.`,
+      `Image 1 is the real property listing photograph of a ${roomLabel}.`,
+      referenceImageDataUrl
+        ? `Image 2 is ONLY a style moodboard/reference for furniture style, colors, and materials.`
+        : '',
+      ``,
+      `MANDATORY ORIENTATION & PIXEL-LOCK RULES (CRITICAL — DO NOT VIOLATE):`,
+      `1. NEVER flip, mirror, reverse, or rotate Image 1 horizontally or vertically!`,
+      `2. Every fixed architectural element MUST remain on the EXACT SAME LEFT/RIGHT SIDE and pixel position as in Image 1:`,
+      `   - If windows or balcony doors are on the RIGHT side of Image 1, they MUST stay on the RIGHT side.`,
+      `   - If built-in wardrobes, cabinetry, aircon vents, or doors are on the LEFT side of Image 1, they MUST stay on the LEFT side.`,
+      `   - Keep the exact ceiling height, recessed lights, aircon grilles, baseboards, floor material/plank direction, window frames, exterior skyline/trees view, and exact camera angle/focal length identical to Image 1.`,
+      `3. Edit Image 1 in-place by adding furniture, rugs, curtains, lamps, and decor directly onto the existing empty floor and walls with realistic grounded contact shadows and natural window light coming from the exact window side of Image 1.`,
+      ``,
+      `ROOM FUNCTION REQUIREMENT (${roomLabel}):`,
+      roomFurnitureGuide,
+      ``,
+      `INTERIOR STYLING DIRECTION:`,
+      ...styleInstructions,
+      ``,
+      `Output a single photorealistic high-resolution photograph matching Image 1's exact framing and left-to-right orientation.`,
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const parts: Array<
+      | { inlineData: { mimeType: string; data: string } }
+      | { text: string }
+    > = [
+      {
+        inlineData: {
+          mimeType: roomImage.mimeType,
+          data: roomImage.base64,
+        },
+      },
+    ];
+
+    if (referenceImageDataUrl) {
+      const refImage = parseDataUrl(referenceImageDataUrl);
+      parts.push({
+        inlineData: {
+          mimeType: refImage.mimeType,
+          data: refImage.base64,
+        },
+      });
+    }
+
+    parts.push({ text: prompt });
+
+    const ai = createGeminiClient(apiKey);
+    let lastError: unknown = null;
+
+    for (const modelName of IMAGE_MODELS) {
+      try {
+        const response = await ai.models.generateContent({
+          model: modelName,
+          contents: parts,
+          config: {
+            responseModalities: ['TEXT', 'IMAGE'],
+          },
+        });
+
+        const candidateParts = response.candidates?.[0]?.content?.parts || [];
+        let outputBase64: string | null = null;
+        let outputMime = 'image/png';
+        let textNotes = '';
+
+        for (const part of candidateParts) {
+          if (part.inlineData?.data) {
+            outputBase64 = part.inlineData.data;
+            outputMime = part.inlineData.mimeType || 'image/png';
+          } else if (part.text) {
+            textNotes += part.text;
+          }
+        }
+
+        if (outputBase64) {
+          return NextResponse.json({
+            stagedImageDataUrl: `data:${outputMime};base64,${outputBase64}`,
+            notes: textNotes.trim() || undefined,
+            modelUsed: modelName,
+          });
+        }
+      } catch (err: unknown) {
+        lastError = err;
+        const msg = err instanceof Error ? err.message : String(err);
+        if (
+          !msg.includes('404') &&
+          !msg.toLowerCase().includes('not found') &&
+          !msg.toLowerCase().includes('not supported')
+        ) {
+          break;
+        }
+      }
+    }
+
+    const errMsg =
+      lastError instanceof Error
+        ? lastError.message
+        : 'Gemini did not return an edited image. Check your API key permissions and quota.';
+    return NextResponse.json({ error: 'GENERATION_FAILED', message: errMsg }, { status: 500 });
+  } catch (error: unknown) {
+    const message = error instanceof Error ? error.message : 'Unexpected server error';
+    return NextResponse.json({ error: 'SERVER_ERROR', message }, { status: 500 });
+  }
+}
