@@ -1268,6 +1268,7 @@ export default function PropertyAgentStudioPage() {
                   <StagingControlPanel
                     sector={activeListing.sector}
                     subType={activeListing.subType}
+                    onChangeSectorAndSubType={handleChangeSectorAndSubType}
                     roomType={activeRoom.roomType}
                     onChangeRoomType={(rt) =>
                       updateActiveRoom((r) => ({ ...r, roomType: rt }))

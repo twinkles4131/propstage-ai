@@ -1173,7 +1173,7 @@ export default function VideoMockupStudio({
   return (
     <div className="grid h-full grid-cols-1 lg:grid-cols-12 gap-4">
       {/* Left Video & Voice Narration Controls (5 cols) */}
-      <div className="lg:col-span-5 flex flex-col gap-3 rounded-2xl border border-white/10 bg-[#12151b] p-4 max-h-[calc(100vh-140px)] overflow-y-auto">
+      <div className="lg:col-span-5 space-y-3 rounded-2xl border border-white/10 bg-[#12151b] p-4 max-h-[calc(100vh-140px)] overflow-y-auto">
         <div className="flex items-center gap-2.5 border-b border-white/8 pb-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#d4af7a]/15 text-[#d4af7a]">
             <Clapperboard className="h-4 w-4" />

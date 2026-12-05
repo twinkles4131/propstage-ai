@@ -79,55 +79,64 @@ export default function PropertySidebar({
   const subTypes = PROPERTY_SUBTYPES[listing.sector] || PROPERTY_SUBTYPES.residential;
 
   return (
-    <section className="w-full lg:w-80 shrink-0 flex flex-col gap-3.5 rounded-2xl border border-white/10 bg-[#12151b] p-3.5 max-h-[calc(100vh-88px)] overflow-y-auto">
-      {/* 1. PROPERTY CLASSIFICATION (RESIDENTIAL: HDB/CONDO/LANDED, COMMERCIAL, INDUSTRIAL) */}
-      <div className="space-y-2.5 rounded-xl border border-white/8 bg-[#171b23]/80 p-3">
+    <section className="w-full lg:w-80 shrink-0 space-y-3.5 rounded-2xl border border-white/10 bg-[#12151b] p-3.5 lg:max-h-[calc(100vh-88px)] lg:overflow-y-auto">
+      {/* 1. PROPERTY CATEGORY & SUB-CATEGORY DROPDOWNS */}
+      <div className="space-y-2.5 rounded-xl border border-[#d4af7a]/30 bg-[#171b23] p-3">
         <div className="flex items-center justify-between">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-neutral-400">
-            Property Category
+          <span className="text-xs font-semibold text-white">
+            Property Category &amp; Type
           </span>
-          <span className="text-[10px] text-[#e6c896] font-medium truncate max-w-[130px]">
+          <span className="text-[10px] text-[#e6c896] font-medium truncate max-w-[120px]">
             {listing.specs}
           </span>
         </div>
 
-        {/* 3-Sector Pill Bar */}
-        <div className="grid grid-cols-3 gap-1 rounded-lg bg-[#0b0d10] p-1 border border-white/6">
-          {PROPERTY_SECTORS.map((sec) => (
-            <button
-              key={sec.id}
-              type="button"
-              onClick={() => {
-                const defaultSub = PROPERTY_SUBTYPES[sec.id][0].id;
-                onChangeSectorAndSubType(sec.id, defaultSub);
+        {/* Dropdown 1: Main Category (Residential / Commercial / Industrial) */}
+        <div>
+          <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+            1. Category (Residential / Commercial / Industrial)
+          </label>
+          <div className="relative">
+            <select
+              value={listing.sector}
+              onChange={(e) => {
+                const nextSector = e.target.value as PropertySector;
+                const defaultSub = PROPERTY_SUBTYPES[nextSector][0].id;
+                onChangeSectorAndSubType(nextSector, defaultSub);
               }}
-              className={`rounded-md py-1.5 text-[11px] font-semibold transition ${
-                listing.sector === sec.id
-                  ? 'bg-[#d4af7a] text-[#0b0d10]'
-                  : 'text-neutral-400 hover:text-white'
-              }`}
+              className="w-full appearance-none rounded-lg border border-[#d4af7a]/40 bg-[#0b0d10] py-2 pl-3 pr-8 text-xs font-semibold text-white focus:border-[#d4af7a] focus:outline-none"
             >
-              {sec.label}
-            </button>
-          ))}
+              {PROPERTY_SECTORS.map((sec) => (
+                <option key={sec.id} value={sec.id}>
+                  {sec.label} ({sec.shortDesc})
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#d4af7a]" />
+          </div>
         </div>
 
-        {/* Sub-Type Dropdown (HDB / Condo / Landed, Office / Retail / F&B, B1 / B2 / Warehouse) */}
-        <div className="relative">
-          <select
-            value={listing.subType}
-            onChange={(e) =>
-              onChangeSectorAndSubType(listing.sector, e.target.value as PropertySubType)
-            }
-            className="w-full appearance-none rounded-lg border border-white/12 bg-[#0b0d10] py-2 pl-3 pr-8 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
-          >
-            {subTypes.map((st) => (
-              <option key={st.id} value={st.id}>
-                {st.label}
-              </option>
-            ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#d4af7a]" />
+        {/* Dropdown 2: Sub-Category (HDB / Condo / Landed, Office / Retail / F&B, B1 / B2 / Warehouse) */}
+        <div>
+          <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+            2. Sub-Category ({PROPERTY_SECTORS.find((s) => s.id === listing.sector)?.label})
+          </label>
+          <div className="relative">
+            <select
+              value={listing.subType}
+              onChange={(e) =>
+                onChangeSectorAndSubType(listing.sector, e.target.value as PropertySubType)
+              }
+              className="w-full appearance-none rounded-lg border border-white/15 bg-[#0b0d10] py-2 pl-3 pr-8 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
+            >
+              {subTypes.map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#d4af7a]" />
+          </div>
         </div>
 
         {/* Property Address Input (used by AI Voice Narration & Listing Context) */}

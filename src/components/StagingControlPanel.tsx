@@ -22,6 +22,7 @@ import { PropertySector, PropertySubType, RoomType } from '@/types/staging';
 interface StagingControlPanelProps {
   sector: PropertySector;
   subType: PropertySubType;
+  onChangeSectorAndSubType: (sector: PropertySector, subType: PropertySubType) => void;
   roomType: RoomType;
   onChangeRoomType: (rt: RoomType) => void;
   selectedPresetId: string;
@@ -60,6 +61,7 @@ const QUICK_CHIPS_BY_SECTOR: Record<PropertySector, string[]> = {
 export default function StagingControlPanel({
   sector,
   subType,
+  onChangeSectorAndSubType,
   roomType,
   onChangeRoomType,
   selectedPresetId,
@@ -96,7 +98,7 @@ export default function StagingControlPanel({
   };
 
   return (
-    <aside className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#12151b] p-4 h-full overflow-y-auto">
+    <aside className="space-y-3.5 rounded-2xl border border-white/10 bg-[#12151b] p-4 h-full overflow-y-auto">
       <div className="flex items-center justify-between border-b border-white/8 pb-3">
         <div className="flex items-center gap-2">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#d4af7a]/15 text-[#d4af7a]">
@@ -107,6 +109,54 @@ export default function StagingControlPanel({
             <p className="text-[11px] text-[#e6c896]">
               {sectorLabel} · {subTypeLabel}
             </p>
+          </div>
+        </div>
+      </div>
+
+      {/* Property Category & Sub-Category Dropdowns (Directly editable here too!) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl border border-white/8 bg-[#171b23]/70 p-2.5">
+        <div>
+          <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+            Property Category
+          </label>
+          <div className="relative">
+            <select
+              value={sector}
+              onChange={(e) => {
+                const nextSec = e.target.value as PropertySector;
+                onChangeSectorAndSubType(nextSec, PROPERTY_SUBTYPES[nextSec][0].id);
+              }}
+              className="w-full appearance-none rounded-lg border border-white/12 bg-[#0b0d10] py-2 pl-2.5 pr-7 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
+            >
+              {PROPERTY_SECTORS.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#d4af7a]" />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+            Sub-Category
+          </label>
+          <div className="relative">
+            <select
+              value={subType}
+              onChange={(e) =>
+                onChangeSectorAndSubType(sector, e.target.value as PropertySubType)
+              }
+              className="w-full appearance-none rounded-lg border border-white/12 bg-[#0b0d10] py-2 pl-2.5 pr-7 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
+            >
+              {(PROPERTY_SUBTYPES[sector] || []).map((st) => (
+                <option key={st.id} value={st.id}>
+                  {st.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#d4af7a]" />
           </div>
         </div>
       </div>
