@@ -459,11 +459,34 @@ export default function PropertyAgentStudioPage() {
     }
   };
 
-  const handleAddVideo = (video: VideoMockup) => {
-    updateActiveRoom((r) => ({
-      ...r,
-      videos: [video, ...r.videos],
-    }));
+  const handleAddRoomVideo = (roomId: string, video: VideoMockup) => {
+    if (!activeListing) return;
+    setListings((prev) =>
+      prev.map((l) =>
+        l.id !== activeListing.id
+          ? l
+          : {
+              ...l,
+              rooms: l.rooms.map((r) =>
+                r.id === roomId ? { ...r, videos: [video, ...r.videos] } : r
+              ),
+            }
+      )
+    );
+  };
+
+  const handleAddCombinedVideo = (video: VideoMockup) => {
+    if (!activeListing) return;
+    setListings((prev) =>
+      prev.map((l) =>
+        l.id !== activeListing.id
+          ? l
+          : {
+              ...l,
+              combinedVideos: [video, ...(l.combinedVideos || [])],
+            }
+      )
+    );
   };
 
   const handleDeleteRoom = (roomId: string) => {
@@ -860,12 +883,14 @@ export default function PropertyAgentStudioPage() {
                 <VideoMockupStudio
                   activeRoom={activeRoom}
                   allRooms={activeListing?.rooms || [activeRoom]}
+                  combinedVideos={activeListing?.combinedVideos || []}
                   originalImageUrl={activeRoom.originalImageUrl}
                   stagedImageUrl={activeVariant?.imageUrl || activeRoom.originalImageUrl}
                   styleLabel={activeVariant?.styleLabel || 'Original Unstaged'}
                   propertyTitle={activeListing?.title || 'Featured Property'}
-                  videos={activeRoom.videos}
-                  onAddVideo={handleAddVideo}
+                  onSelectRoom={setActiveRoomId}
+                  onAddRoomVideo={handleAddRoomVideo}
+                  onAddCombinedVideo={handleAddCombinedVideo}
                   onGenerateRoomPanorama={handleGenerateRoomPanorama}
                   apiKey={apiKey}
                   onOpenApiKeyModal={() => setIsKeyModalOpen(true)}

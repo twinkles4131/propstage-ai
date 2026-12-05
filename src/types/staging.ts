@@ -57,6 +57,7 @@ export interface PropertyListing {
   address: string;
   specs: string;
   rooms: RoomPhoto[];
+  combinedVideos?: VideoMockup[];
 }
 
 export type ActiveStudioTab = 'staging' | 'view3d' | 'video';
