@@ -25,12 +25,13 @@ interface Room3DViewerProps {
 }
 
 /**
- * Generates a pure, distortion-free piecewise-planar architectural room depth map
- * ("Tour Into the Picture" 5-plane interior box: flat back wall, flat left/right walls,
- * flat floor, and flat ceiling). Zero luminance noise so straight lines like window
- * mullions, cabinets, and doors stay 100% straight and never wave or bend.
+ * Generates a vertical-preserving 3-wall architectural room stage depth map.
+ * Because depth depends strictly on horizontal room wall planes (flat back wall in center,
+ * angled left & right vertical walls, invariant top-to-bottom in Y), 100% of vertical lines
+ * (window mullions, wardrobe doors, handles, curtains, picture frames) remain razor-straight
+ * from ceiling to floor with zero kinks or wavy bends.
  */
-function buildPlanarRoomDepthDataUrl(): string {
+function buildVerticalPreservingRoomDepthDataUrl(): string {
   const w = 256;
   const h = 144;
   const canvas = document.createElement('canvas');
@@ -42,25 +43,40 @@ function buildPlanarRoomDepthDataUrl(): string {
   const imgData = ctx.createImageData(w, h);
   const data = imgData.data;
 
-  // Back-wall normalized bounding box (matches standard 16mm real-estate wide-angle framing)
-  const x1 = 0.22;
-  const x2 = 0.78;
-  const y1 = 0.20;
-  const y2 = 0.66;
+  // Back wall spans [x1..x2]; left & right side walls angle forward linearly
+  const x1 = 0.25;
+  const x2 = 0.75;
+
+  // Precompute 1D horizontal depth profile and smooth only the two vertical wall-corner joints
+  const rawProfile = new Float32Array(w);
+  for (let x = 0; x < w; x++) {
+    const nx = x / (w - 1);
+    if (nx < x1) {
+      rawProfile[x] = (x1 - nx) / x1;
+    } else if (nx > x2) {
+      rawProfile[x] = (nx - x2) / (1 - x2);
+    } else {
+      rawProfile[x] = 0;
+    }
+  }
+
+  // Smooth the corner transition at x1 and x2 so wall corners don't show a hard crease
+  const smoothProfile = new Float32Array(w);
+  const radius = 10;
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    let count = 0;
+    for (let k = -radius; k <= radius; k++) {
+      const sx = Math.max(0, Math.min(w - 1, x + k));
+      sum += rawProfile[sx];
+      count++;
+    }
+    smoothProfile[x] = sum / count;
+  }
 
   for (let y = 0; y < h; y++) {
-    const ny = y / (h - 1);
     for (let x = 0; x < w; x++) {
-      const nx = x / (w - 1);
-
-      const leftPlane = nx < x1 ? (x1 - nx) / x1 : 0;
-      const rightPlane = nx > x2 ? (nx - x2) / (1 - x2) : 0;
-      const ceilPlane = ny < y1 ? (y1 - ny) / y1 : 0;
-      const floorPlane = ny > y2 ? (ny - y2) / (1 - y2) : 0;
-
-      // Clean piecewise-planar room frustum (0 = flat back wall, 1 = nearest camera edge)
-      const depth = Math.max(leftPlane, rightPlane, ceilPlane, floorPlane);
-      const val = Math.round(Math.max(0, Math.min(1, depth)) * 255);
+      const val = Math.round(smoothProfile[x] * 255);
       const idx = (y * w + x) * 4;
       data[idx] = val;
       data[idx + 1] = val;
@@ -70,23 +86,12 @@ function buildPlanarRoomDepthDataUrl(): string {
   }
 
   ctx.putImageData(imgData, 0, 0);
-
-  // Subtle corner bevel smoothing (3px) only so plane junctions look clean without warping straight lines
-  const smoothCanvas = document.createElement('canvas');
-  smoothCanvas.width = w;
-  smoothCanvas.height = h;
-  const sctx = smoothCanvas.getContext('2d');
-  if (sctx) {
-    sctx.filter = 'blur(3px)';
-    sctx.drawImage(canvas, 0, 0);
-    return smoothCanvas.toDataURL('image/png');
-  }
   return canvas.toDataURL('image/png');
 }
 
 /**
- * Smoothly blends an AI-generated depth map with the planar room prior so
- * foreground furniture has subtle relief without introducing wavy edges on straight walls/windows.
+ * Gently blends an AI-generated depth map with heavy smoothing and low weight (22%)
+ * so subtle foreground relief is added without bending straight architectural lines.
  */
 async function buildStabilizedAiDepthDataUrl(
   planarUrl: string,
@@ -112,8 +117,8 @@ async function buildStabilizedAiDepthDataUrl(
     if (!ctx) return planarUrl;
 
     ctx.drawImage(pImg, 0, 0, w, h);
-    ctx.globalAlpha = 0.42;
-    ctx.filter = 'blur(8px)';
+    ctx.globalAlpha = 0.22;
+    ctx.filter = 'blur(14px)';
     ctx.drawImage(aImg, 0, 0, w, h);
     ctx.globalAlpha = 1;
     ctx.filter = 'none';
@@ -135,7 +140,6 @@ function buildPreviewPanoramaDataUrl(sourceImg: HTMLImageElement): string {
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
-  // Soft neutral room-tone ambient fill (no mirrored duplicate windows!)
   const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
   bgGrad.addColorStop(0, '#2a2824');
   bgGrad.addColorStop(0.5, '#1d1b18');
@@ -143,13 +147,11 @@ function buildPreviewPanoramaDataUrl(sourceImg: HTMLImageElement): string {
   ctx.fillStyle = bgGrad;
   ctx.fillRect(0, 0, w, h);
 
-  // Soft ambient blur halo behind the primary room frame
   ctx.save();
   ctx.filter = 'blur(42px) brightness(0.65)';
   ctx.drawImage(sourceImg, 0, 0, w, h);
   ctx.restore();
 
-  // Sharp wide primary room view centered cleanly
   const cw = Math.round(w * 0.54);
   const ch = Math.round(h * 0.68);
   const cx = Math.round((w - cw) / 2);
@@ -169,7 +171,7 @@ export default function Room3DViewer({
 }: Room3DViewerProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [mode3D, setMode3D] = useState<'depth-mesh' | 'panorama-360'>('depth-mesh');
-  const [depthStrength, setDepthStrength] = useState(0.55);
+  const [depthStrength, setDepthStrength] = useState(0.38);
   const [wireframe, setWireframe] = useState(false);
   const [autoOrbit, setAutoOrbit] = useState(true);
   const [showDepthThumb, setShowDepthThumb] = useState(false);
@@ -181,11 +183,10 @@ export default function Room3DViewer({
   const autoOrbitRef = useRef(autoOrbit);
   autoOrbitRef.current = autoOrbit;
 
-  // Compute planar distortion-free depth map (or stabilized AI blend when AI depth is generated)
   useEffect(() => {
     if (!imageUrl) return;
     let cancelled = false;
-    const planar = buildPlanarRoomDepthDataUrl();
+    const planar = buildVerticalPreservingRoomDepthDataUrl();
 
     if (aiDepthMapUrl) {
       buildStabilizedAiDepthDataUrl(planar, aiDepthMapUrl).then((blended) => {
@@ -200,17 +201,15 @@ export default function Room3DViewer({
     };
   }, [imageUrl, aiDepthMapUrl]);
 
-  // Live update displacement & wireframe
   useEffect(() => {
     if (materialRef.current && mode3D === 'depth-mesh') {
       materialRef.current.displacementScale = depthStrength;
-      materialRef.current.displacementBias = -depthStrength * 0.5;
+      materialRef.current.displacementBias = -depthStrength * 0.35;
       materialRef.current.wireframe = wireframe;
       materialRef.current.needsUpdate = true;
     }
   }, [depthStrength, wireframe, mode3D]);
 
-  // Three.js Scene lifecycle
   useEffect(() => {
     const container = mountRef.current;
     if (!container || !imageUrl) return;
@@ -222,7 +221,7 @@ export default function Room3DViewer({
     scene.background = new THREE.Color('#090b0f');
 
     const camera = new THREE.PerspectiveCamera(
-      mode3D === 'panorama-360' ? 68 : 42,
+      mode3D === 'panorama-360' ? 68 : 40,
       width / height,
       0.1,
       100
@@ -247,18 +246,16 @@ export default function Room3DViewer({
     let animId = 0;
 
     if (mode3D === 'depth-mesh') {
-      // Balanced framing: shows the whole room (ceiling, lamps, sofa/bed, coffee table, floor)
-      // while staying safely inside the overscanned planar room shell
-      camera.position.set(0, 0, 5.15);
+      camera.position.set(0, 0, 5.2);
       controls.enablePan = false;
-      controls.minDistance = 3.4;
+      controls.minDistance = 3.8;
       controls.maxDistance = 5.45;
-      controls.minAzimuthAngle = -0.18;
-      controls.maxAzimuthAngle = 0.18;
-      controls.minPolarAngle = Math.PI / 2 - 0.12;
-      controls.maxPolarAngle = Math.PI / 2 + 0.12;
+      controls.minAzimuthAngle = -0.16;
+      controls.maxAzimuthAngle = 0.16;
+      controls.minPolarAngle = Math.PI / 2 - 0.08;
+      controls.maxPolarAngle = Math.PI / 2 + 0.08;
 
-      const ambient = new THREE.AmbientLight(0xffffff, 2.95);
+      const ambient = new THREE.AmbientLight(0xffffff, 3.0);
       scene.add(ambient);
 
       textureLoader.load(imageUrl, (tex) => {
@@ -271,26 +268,25 @@ export default function Room3DViewer({
             ? tex.image.width / tex.image.height
             : 16 / 9;
 
-        // Calculate exact frustum coverage at z = 5.15 with modest 10% overscan for clean panning
         const fovRad = THREE.MathUtils.degToRad(camera.fov);
-        const visibleH = 2 * Math.tan(fovRad / 2) * 5.15;
+        const visibleH = 2 * Math.tan(fovRad / 2) * 5.2;
         const visibleW = visibleH * (width / height);
 
-        let planeH = visibleH * 1.1;
+        let planeH = visibleH * 1.08;
         let planeW = planeH * imgAspect;
-        if (planeW < visibleW * 1.1) {
-          planeW = visibleW * 1.1;
+        if (planeW < visibleW * 1.08) {
+          planeW = visibleW * 1.08;
           planeH = planeW / imgAspect;
         }
 
-        const geo = new THREE.PlaneGeometry(planeW, planeH, 160, 110);
+        const geo = new THREE.PlaneGeometry(planeW, planeH, 160, 90);
         const dispTex = activeDepthUrl ? textureLoader.load(activeDepthUrl) : null;
 
         const mat = new THREE.MeshStandardMaterial({
           map: tex,
           displacementMap: dispTex,
           displacementScale: depthStrength,
-          displacementBias: -depthStrength * 0.5,
+          displacementBias: -depthStrength * 0.35,
           roughness: 1.0,
           metalness: 0.0,
           wireframe,
@@ -301,7 +297,6 @@ export default function Room3DViewer({
         scene.add(mesh);
       });
     } else {
-      // 360° Inside-Room Panorama Sphere
       camera.position.set(0, 0, 0.1);
       controls.enableZoom = true;
       controls.enablePan = false;
@@ -350,9 +345,9 @@ export default function Room3DViewer({
 
       if (autoOrbitRef.current && !userInteracting) {
         if (mode3D === 'depth-mesh') {
-          camera.position.x = Math.sin(t * 0.45) * 0.48;
-          camera.position.y = Math.cos(t * 0.32) * 0.12;
-          camera.position.z = 5.05 + Math.sin(t * 0.28) * 0.18;
+          camera.position.x = Math.sin(t * 0.42) * 0.44;
+          camera.position.y = Math.cos(t * 0.3) * 0.08;
+          camera.position.z = 5.1 + Math.sin(t * 0.25) * 0.16;
           camera.lookAt(0, 0, 0);
         } else {
           camera.position.x = Math.sin(t * 0.16) * 0.1;
@@ -395,16 +390,15 @@ export default function Room3DViewer({
     const ctrl = controlsRef.current;
     if (!cam || !ctrl || mode3D !== 'depth-mesh') return;
     ctrl.target.set(0, 0, 0);
-    if (preset === 'center') cam.position.set(0, 0, 5.15);
-    if (preset === 'left') cam.position.set(-0.68, 0.05, 4.95);
-    if (preset === 'right') cam.position.set(0.68, 0.05, 4.95);
-    if (preset === 'closeup') cam.position.set(0, -0.04, 4.15);
+    if (preset === 'center') cam.position.set(0, 0, 5.2);
+    if (preset === 'left') cam.position.set(-0.62, 0.04, 5.0);
+    if (preset === 'right') cam.position.set(0.62, 0.04, 5.0);
+    if (preset === 'closeup') cam.position.set(0, -0.02, 4.35);
     ctrl.update();
   };
 
   return (
     <div className="flex h-full flex-col gap-3">
-      {/* 3D Studio Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#12151b]/95 px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 rounded-lg bg-[#0b0d10] p-1 border border-white/6">
@@ -439,7 +433,7 @@ export default function Room3DViewer({
                 <input
                   type="range"
                   min={0}
-                  max={1.15}
+                  max={0.85}
                   step={0.05}
                   value={depthStrength}
                   onChange={(e) => setDepthStrength(parseFloat(e.target.value))}
@@ -527,14 +521,13 @@ export default function Room3DViewer({
         </div>
       </div>
 
-      {/* Main WebGL Viewport */}
       <div className="relative flex-1 min-h-[460px] overflow-hidden rounded-2xl border border-white/10 bg-[#090b0f]">
         <div ref={mountRef} className="h-full w-full min-h-[460px] cursor-grab active:cursor-grabbing" />
 
         <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2 rounded-full border border-white/12 bg-black/70 backdrop-blur-md px-3 py-1 text-xs text-neutral-200">
           <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
           <span>
-            Three.js {mode3D === 'depth-mesh' ? 'Planar Architectural 3D' : '360° Panorama'} ·{' '}
+            Three.js {mode3D === 'depth-mesh' ? 'Architectural 3D Stage' : '360° Panorama'} ·{' '}
             {styleLabel}
           </span>
           {mode3D === 'depth-mesh' && aiDepthMapUrl && (
@@ -553,7 +546,7 @@ export default function Room3DViewer({
           <div className="absolute right-4 top-4 overflow-hidden rounded-xl border border-white/20 bg-black/80 shadow-2xl">
             <img src={activeDepthUrl} alt="Depth Map" className="h-28 w-44 object-cover" />
             <div className="px-2 py-1 text-[10px] text-center text-neutral-300 bg-black/90">
-              {aiDepthMapUrl ? 'Planar + Gemini AI Depth' : 'Planar Architectural Depth'}
+              {aiDepthMapUrl ? 'Vertical-Locked + AI Depth' : 'Vertical-Locked Room Stage'}
             </div>
           </div>
         )}
