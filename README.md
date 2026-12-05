@@ -1,39 +1,40 @@
-# PropStage AI — Virtual Staging, 3D Spatial View & 360° Video Tours
+# PropStage AI — Virtual Staging, Squarish 3D View, Floor Plan AI & Voiced 360° Walkthroughs
 
-A production-ready Next.js 15 + Three.js + Google Gemini & Veo AI studio for property agents to upload listing photos and produce:
+**Live Demo (Google Cloud Run):** https://propstage-ai-178190414191.asia-southeast1.run.app
 
-1. **3-Way Flexible Virtual Staging** (`gemini-3-pro-image-preview` / `gemini-2.5-flash-image`)
-   - **Dropdown Presets**: 12 interior design styles with room-type-specific furniture placement and strict left/right orientation lock.
-   - **Custom Style Text Prompt**: Type any bespoke furniture, lighting, or material direction.
-   - **Upload Style Example Photo**: Upload a showflat or inspiration photo for multimodal style transfer while preserving exact walls, windows, and camera angle.
-   - **Interactive Before / After Split Slider**, Side-by-Side comparison, and HD download.
+A full-stack Next.js 15 + Three.js + Google Gemini & Veo AI studio built for property agents across **Residential (`HDB`, `Condo`, `Landed`, `Others`)**, **Commercial (`Office`, `Retail`, `F&B`, `Shophouse`, `Medical`, `Others`)**, **Industrial (`B1`, `B2`, `Warehouse`, `R&D`, `Showroom`, `Others`)**, and **Custom (`Others`)** properties.
 
-2. **Interactive Three.js 3D Room View**
-   - **Planar Architectural 3D Parallax**: Distortion-free 5-plane architectural room projection with optional Gemini AI Depth enhancement.
-   - **360° Inside-Room Panorama**: Drag to look 360° around inside the room with Gemini 360° outpainting.
+## Key Features
 
-3. **Property Walkthrough Video Studio**
-   - **Side-by-Side Before & After + 360° Inside-Room Walkthrough**: Records a combined 60fps showcase (Side-by-Side Before/After staging → full 360° inside-room spherical sweep) for a single room or across **all rooms** in the listing (`16:9` Portal or `9:16` Reels/TikTok).
-   - **Google Veo AI Walkthrough**: Cloud image-to-video generation (`veo-3.1-generate-preview`).
+1. **Multi-Sector Virtual Staging** (`gemini-3-pro-image-preview` / `gemini-2.5-flash-image`)
+   - **Category & Sub-Category Dropdowns**: Tailored space types and interior presets for Residential, Commercial, Industrial, and custom property types.
+   - **3-Way Styling**: Select from curated dropdown presets, type custom staging instructions, or upload an inspiration/reference photo for multimodal style transfer.
+   - **Strict Architectural & Orientation Lock**: Preserves original walls, windows, wardrobes, flooring, and exact left/right orientation.
+   - **Interactive Before / After Split Slider**, Side-by-Side view, and HD download.
 
-## Local Development
+2. **Floor Plan Upload + Gemini AI Room & Toilet Detector** (`gemini-3-flash-preview`)
+   - Upload a property floor plan to automatically extract room/zone counts, toilet counts, and ordered photo upload slots (with inline slot renaming and space-type dropdowns).
+   - Dedicated **Facilities & Exterior** photo uploader with editable labels.
+
+3. **Distortion-Free Three.js 3D Room View**
+   - **Architectural 3D Stage**: Vertical-preserving planar 3D parallax mesh keeping window mullions, wardrobes, and cabinets completely straight.
+   - **Squarish 360° Inside Room**: True 6-face `THREE.BoxGeometry` 3D room with 90° corners, color-matched walls/entry door, and optional Gemini AI Rear Wall generation.
+
+4. **All Rooms 360° Video Compiler + AI Voiceover Narration** (`gemini-2.5-flash-preview-tts` + `veo-3.1-generate-preview`)
+   - Compiles **Floor Plan Intro → Ordered Checked Spaces (Side-by-Side Before/After + Calm Slow Squarish 360°) → Facilities Finale** (`16:9` Portal or `9:16` Reels/TikTok).
+   - **AI Voiceover Narration Studio**: Choose **Female** (*Kore*, *Aoede*, *Zephyr*) or **Male** (*Charon*, *Fenrir*, *Puck*) voices, speaking tones, **3 Gemini LLM address-aware script suggestions**, or type your own script — automatically muxed into the exported video via WebAudio.
+
+## Local Setup
 
 ```bash
 npm install
 npm run dev
 ```
 
-Open `http://localhost:3000` and click **Connect API Key** in the top-right corner (or set `GEMINI_API_KEY` in `.env.local`).
+Open `http://localhost:3000` and click **Connect API Key** in the top-right corner to enter your `GEMINI_API_KEY` (or set `GEMINI_API_KEY` in `.env.local`).
 
 ## Deploy to Google Cloud Run
 
 ```bash
-gcloud run deploy propstage-ai \
-  --source . \
-  --project justbuildlah26sin-6557 \
-  --region asia-southeast1 \
-  --allow-unauthenticated \
-  --memory 1Gi \
-  --cpu 1 \
-  --port 8080
+./deploy.sh justbuildlah26sin-6557 asia-southeast1
 ```
