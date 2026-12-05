@@ -46,6 +46,7 @@ export interface RoomPhoto {
   name: string;
   roomType: RoomType;
   originalImageUrl: string;
+  unstagedPanoramaUrl?: string;
   variants: StagedVariant[];
   activeVariantId: string | null;
   videos: VideoMockup[];

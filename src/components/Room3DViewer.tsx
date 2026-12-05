@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
+import { buildSquarishRoomBoxMesh } from '@/lib/squarish-room-360';
 
 interface Room3DViewerProps {
   imageUrl: string;
@@ -128,39 +129,6 @@ async function buildStabilizedAiDepthDataUrl(
   }
 }
 
-/**
- * Builds a clean ambient wrapped backdrop for 360° preview before Gemini AI 360° outpainting.
- */
-function buildPreviewPanoramaDataUrl(sourceImg: HTMLImageElement): string {
-  const w = 2048;
-  const h = 1024;
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return '';
-
-  const bgGrad = ctx.createLinearGradient(0, 0, 0, h);
-  bgGrad.addColorStop(0, '#2a2824');
-  bgGrad.addColorStop(0.5, '#1d1b18');
-  bgGrad.addColorStop(1, '#141210');
-  ctx.fillStyle = bgGrad;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.save();
-  ctx.filter = 'blur(42px) brightness(0.65)';
-  ctx.drawImage(sourceImg, 0, 0, w, h);
-  ctx.restore();
-
-  const cw = Math.round(w * 0.54);
-  const ch = Math.round(h * 0.68);
-  const cx = Math.round((w - cw) / 2);
-  const cy = Math.round((h - ch) / 2);
-  ctx.drawImage(sourceImg, cx, cy, cw, ch);
-
-  return canvas.toDataURL('image/jpeg', 0.92);
-}
-
 export default function Room3DViewer({
   imageUrl,
   styleLabel,
@@ -221,7 +189,7 @@ export default function Room3DViewer({
     scene.background = new THREE.Color('#090b0f');
 
     const camera = new THREE.PerspectiveCamera(
-      mode3D === 'panorama-360' ? 68 : 40,
+      mode3D === 'panorama-360' ? 54 : 40,
       width / height,
       0.1,
       100
@@ -244,6 +212,8 @@ export default function Room3DViewer({
     textureLoader.setCrossOrigin('anonymous');
     let disposed = false;
     let animId = 0;
+
+    let cleanupRoomBox: (() => void) | null = null;
 
     if (mode3D === 'depth-mesh') {
       camera.position.set(0, 0, 5.2);
@@ -297,34 +267,36 @@ export default function Room3DViewer({
         scene.add(mesh);
       });
     } else {
-      camera.position.set(0, 0, 0.1);
+      // Squarish 3D Architectural Room Box (4 flat walls, flat ceiling, flat floor — zero circular warp, zero double cupboard!)
+      camera.position.set(0, 0, 0.01);
+      controls.target.set(0, 0, -1);
       controls.enableZoom = true;
       controls.enablePan = false;
       controls.rotateSpeed = -0.35;
+      controls.minPolarAngle = Math.PI / 2 - 0.42;
+      controls.maxPolarAngle = Math.PI / 2 + 0.42;
+      controls.update();
 
-      const sphereGeo = new THREE.SphereGeometry(20, 72, 48);
-      sphereGeo.scale(-1, 1, 1);
+      const loadImg = (src: string) =>
+        new Promise<HTMLImageElement>((resolve, reject) => {
+          const im = new Image();
+          im.crossOrigin = 'anonymous';
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = src;
+        });
 
-      const applyPanoTexture = (panoDataUrl: string) => {
-        if (disposed) return;
-        const tex = textureLoader.load(panoDataUrl);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        const sphereMat = new THREE.MeshBasicMaterial({ map: tex });
-        const sphere = new THREE.Mesh(sphereGeo, sphereMat);
-        scene.add(sphere);
-      };
-
-      if (aiPanoramaUrl) {
-        applyPanoTexture(aiPanoramaUrl);
-      } else {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          const fallbackPano = buildPreviewPanoramaDataUrl(img);
-          applyPanoTexture(fallbackPano);
-        };
-        img.src = imageUrl;
-      }
+      Promise.all([
+        loadImg(imageUrl),
+        aiPanoramaUrl ? loadImg(aiPanoramaUrl).catch(() => null) : Promise.resolve(null),
+      ])
+        .then(([frontImg, rearImg]) => {
+          if (disposed) return;
+          const built = buildSquarishRoomBoxMesh(frontImg, rearImg);
+          cleanupRoomBox = built.dispose;
+          scene.add(built.mesh);
+        })
+        .catch(() => {});
     }
 
     let userInteracting = false;
@@ -350,8 +322,10 @@ export default function Room3DViewer({
           camera.position.z = 5.1 + Math.sin(t * 0.25) * 0.16;
           camera.lookAt(0, 0, 0);
         } else {
-          camera.position.x = Math.sin(t * 0.16) * 0.1;
-          camera.position.z = Math.cos(t * 0.16) * 0.1;
+          // Calm, slow rotation (~10°/sec) around the center of the squarish 3D room
+          const yaw = -Math.PI / 2 - t * 0.18;
+          controls.target.set(Math.cos(yaw), 0, Math.sin(yaw));
+          camera.position.set(0, 0, 0);
           controls.update();
         }
       } else {
@@ -378,6 +352,7 @@ export default function Room3DViewer({
       window.removeEventListener('resize', handleResize);
       controls.removeEventListener('start', onStart);
       controls.removeEventListener('end', onEnd);
+      if (cleanupRoomBox) cleanupRoomBox();
       controls.dispose();
       renderer.dispose();
       materialRef.current = null;
@@ -527,7 +502,7 @@ export default function Room3DViewer({
         <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2 rounded-full border border-white/12 bg-black/70 backdrop-blur-md px-3 py-1 text-xs text-neutral-200">
           <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
           <span>
-            Three.js {mode3D === 'depth-mesh' ? 'Architectural 3D Stage' : '360° Panorama'} ·{' '}
+            Three.js {mode3D === 'depth-mesh' ? 'Architectural 3D Stage' : 'Squarish 360° Room'} ·{' '}
             {styleLabel}
           </span>
           {mode3D === 'depth-mesh' && aiDepthMapUrl && (

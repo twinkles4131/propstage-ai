@@ -168,9 +168,10 @@ export default function PropertyAgentStudioPage() {
     activeListing?.rooms.find((r) => r.id === activeRoomId) ||
     activeListing?.rooms[0] ||
     null;
+  const realVariants = activeRoom?.variants.filter((v) => v.stylePresetId !== 'original') || [];
   const activeVariant =
-    activeRoom?.variants.find((v) => v.id === activeRoom.activeVariantId) ||
-    activeRoom?.variants[0] ||
+    realVariants.find((v) => v.id === activeRoom?.activeVariantId) ||
+    realVariants[0] ||
     null;
 
   const isApiConnected = Boolean(apiKey || hasServerKey);
@@ -330,8 +331,9 @@ export default function PropertyAgentStudioPage() {
     const room = activeListing.rooms.find((r) => r.id === roomId);
     if (!room) return null;
 
+    const realRoomVars = room.variants.filter((v) => v.stylePresetId !== 'original');
     const currentVar =
-      room.variants.find((v) => v.id === room.activeVariantId) || room.variants[0] || null;
+      realRoomVars.find((v) => v.id === room.activeVariantId) || realRoomVars[0] || null;
     const targetImg = currentVar?.imageUrl || room.originalImageUrl;
 
     const encodedTargetImg = await ensureImageDataUrl(targetImg);
@@ -348,7 +350,7 @@ export default function PropertyAgentStudioPage() {
     });
     const data = await res.json();
     if (!res.ok) {
-      throw new Error(data.message || 'Failed to generate 360° room panorama.');
+      throw new Error(data.message || 'Failed to generate 360° rear wall.');
     }
 
     const panoDataUrl: string = data.resultDataUrl;
@@ -361,8 +363,9 @@ export default function PropertyAgentStudioPage() {
               ...listing,
               rooms: listing.rooms.map((r) => {
                 if (r.id !== roomId) return r;
+                const stagedVars = r.variants.filter((v) => v.stylePresetId !== 'original');
                 const existingVar =
-                  r.variants.find((v) => v.id === r.activeVariantId) || r.variants[0] || null;
+                  stagedVars.find((v) => v.id === r.activeVariantId) || stagedVars[0] || null;
                 if (existingVar) {
                   return {
                     ...r,
@@ -371,21 +374,10 @@ export default function PropertyAgentStudioPage() {
                     ),
                   };
                 }
-                const newVar: StagedVariant = {
-                  id: `var-${Date.now()}-${roomId}`,
-                  createdAt: new Date().toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  }),
-                  stylePresetId: 'original',
-                  styleLabel: 'Original Room (360° Ready)',
-                  imageUrl: r.originalImageUrl,
-                  panoramaUrl: panoDataUrl,
-                };
+                // Store on room directly without creating a fake 'Original Room' style variant!
                 return {
                   ...r,
-                  variants: [newVar, ...r.variants],
-                  activeVariantId: newVar.id,
+                  unstagedPanoramaUrl: panoDataUrl,
                 };
               }),
             }
@@ -870,7 +862,7 @@ export default function PropertyAgentStudioPage() {
                   imageUrl={activeVariant?.imageUrl || activeRoom.originalImageUrl}
                   styleLabel={activeVariant?.styleLabel || 'Original Unstaged Photo'}
                   aiDepthMapUrl={activeVariant?.depthMapUrl}
-                  aiPanoramaUrl={activeVariant?.panoramaUrl}
+                  aiPanoramaUrl={activeVariant?.panoramaUrl || activeRoom.unstagedPanoramaUrl}
                   onGenerateAiAsset={handleGenerateAi3DAsset}
                   isGeneratingAsset={isGenerating3DAsset}
                 />

@@ -35,11 +35,11 @@ export async function POST(req: NextRequest) {
     const prompt =
       mode === 'panorama'
         ? [
-            `Generate a photorealistic 360-degree equirectangular interior panorama (2:1 wide aspect ratio) for a Three.js 360° virtual room tour based on this exact room photograph.`,
-            `CRITICAL RULES:`,
-            `1. NEVER flip or mirror the room horizontally — keep windows, doors, wardrobes, and furniture on the EXACT same left/right sides as the input photo in the front-center view.`,
-            `2. Seamlessly extend the room's matching walls, flooring planks/tiles, ceiling recessed lighting, aircon grilles, and cohesive interior design all the way 360 degrees around behind the camera (including a realistic opposite wall, entry doorway, and subtle matching decor).`,
-            `3. Ensure exact left-edge to right-edge seamless equirectangular continuity with consistent natural daylight and zero black borders or text.`,
+            `Generate a clean, rectilinear 16:9 architectural interior photograph showing the OPPOSITE / REAR ENTRY WALL of this exact squarish room (as seen if the photographer turned 180 degrees around inside the same room).`,
+            `CRITICAL ARCHITECTURAL RULES:`,
+            `1. The room MUST be a normal squarish/rectangular condominium room with flat straight walls, a flat horizontal ceiling, straight baseboards, and 90-degree corners — NEVER curved, circular, or fisheye!`,
+            `2. Match the EXACT flooring material/color, matte wall paint color, ceiling recessed downlights, and interior design aesthetic of the input photo.`,
+            `3. Show a tasteful modern condo wooden entrance door, light switch, and minimal cohesive wall art or console sideboard, with zero duplicated beds/sofas or wardrobes from the front wall.`,
           ].join(' ')
         : [
             `Generate a clean, smooth, high-precision monocular grayscale depth map strictly aligned pixel-for-pixel with this interior room photograph.`,
