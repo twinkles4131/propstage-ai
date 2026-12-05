@@ -655,6 +655,13 @@ export default function PropertyAgentStudioPage() {
     }));
   };
 
+  const handleRenameFacility = (facId: string, name: string) => {
+    updateActiveListing((l) => ({
+      ...l,
+      facilities: l.facilities.map((f) => (f.id === facId ? { ...f, name } : f)),
+    }));
+  };
+
   const handleDeleteFacility = (facId: string) => {
     updateActiveListing((l) => ({
       ...l,
@@ -1156,6 +1163,7 @@ export default function PropertyAgentStudioPage() {
             onAddEmptyRoomSlot={handleAddEmptyRoomSlot}
             onDeleteRoom={handleDeleteRoom}
             onUploadFacilities={handleUploadFacilities}
+            onRenameFacility={handleRenameFacility}
             onDeleteFacility={handleDeleteFacility}
           />
         )}

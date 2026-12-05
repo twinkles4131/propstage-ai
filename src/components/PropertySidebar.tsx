@@ -44,6 +44,7 @@ interface PropertySidebarProps {
   onAddEmptyRoomSlot: () => void;
   onDeleteRoom: (roomId: string) => void;
   onUploadFacilities: (files: FileList | null) => Promise<void>;
+  onRenameFacility: (facilityId: string, name: string) => void;
   onDeleteFacility: (facilityId: string) => void;
 }
 
@@ -62,6 +63,7 @@ export default function PropertySidebar({
   onAddEmptyRoomSlot,
   onDeleteRoom,
   onUploadFacilities,
+  onRenameFacility,
   onDeleteFacility,
 }: PropertySidebarProps) {
   const floorPlanInputRef = useRef<HTMLInputElement | null>(null);
@@ -460,25 +462,34 @@ export default function PropertySidebar({
             360° video
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-1.5">
-            {listing.facilities.map((fac) => (
-              <div
-                key={fac.id}
-                className="group relative overflow-hidden rounded-lg border border-white/10 bg-[#0b0d10]"
-              >
-                <img src={fac.imageUrl} alt={fac.name} className="h-14 w-full object-cover" />
-                <div className="px-1.5 py-1 text-[10px] text-neutral-200 truncate bg-black/75">
-                  {fac.name}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => onDeleteFacility(fac.id)}
-                  className="opacity-0 group-hover:opacity-100 absolute right-1 top-1 rounded bg-black/75 p-0.5 text-rose-300 hover:text-rose-200 transition"
+          <div className="space-y-2">
+            <div className="grid grid-cols-2 gap-1.5">
+              {listing.facilities.map((fac) => (
+                <div
+                  key={fac.id}
+                  className="group relative overflow-hidden rounded-lg border border-white/10 bg-[#0b0d10]"
                 >
-                  <Trash2 className="h-3 w-3" />
-                </button>
-              </div>
-            ))}
+                  <img src={fac.imageUrl} alt={fac.name} className="h-14 w-full object-cover" />
+                  <input
+                    type="text"
+                    value={fac.name}
+                    onChange={(e) => onRenameFacility(fac.id, e.target.value)}
+                    placeholder="e.g. Infinity Pool"
+                    className="w-full bg-black/85 px-1.5 py-1 text-[10px] text-neutral-100 focus:bg-black focus:text-[#eed4aa] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => onDeleteFacility(fac.id)}
+                    className="opacity-0 group-hover:opacity-100 absolute right-1 top-1 rounded bg-black/75 p-0.5 text-rose-300 hover:text-rose-200 transition"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+            <p className="text-[10px] text-neutral-500">
+              Tip: Click any facility label above to rename it for the video tour overlay.
+            </p>
           </div>
         )}
       </div>
