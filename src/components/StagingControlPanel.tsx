@@ -20,7 +20,12 @@ import {
   PROPERTY_SECTORS,
   PROPERTY_SUBTYPES,
 } from '@/lib/styles-catalog';
-import { PropertySector, PropertySubType, RoomType } from '@/types/staging';
+import {
+  CameraAngleView,
+  PropertySector,
+  PropertySubType,
+  RoomType,
+} from '@/types/staging';
 
 interface StagingControlPanelProps {
   sector: PropertySector;
@@ -36,6 +41,8 @@ interface StagingControlPanelProps {
   onChangeCustomPrompt: (val: string) => void;
   referenceImageUrl: string;
   onChangeReferenceImage: (dataUrl: string) => void;
+  cameraAngle: CameraAngleView;
+  onChangeCameraAngle: (angle: CameraAngleView) => void;
   isGenerating: boolean;
   onGenerateStaging: () => void;
   errorMessage: string | null;
@@ -221,6 +228,8 @@ export default function StagingControlPanel({
   onChangeCustomPrompt,
   referenceImageUrl,
   onChangeReferenceImage,
+  cameraAngle,
+  onChangeCameraAngle,
   isGenerating,
   onGenerateStaging,
   errorMessage,
@@ -348,24 +357,67 @@ export default function StagingControlPanel({
         )}
       </div>
 
-      {/* Space / Zone Type (filtered dynamically by Residential / Commercial / Industrial) */}
-      <div>
-        <label className="block text-xs font-medium text-neutral-300 mb-1.5">
-          Space / Zone Function
-        </label>
-        <div className="relative">
-          <select
-            value={roomType}
-            onChange={(e) => onChangeRoomType(e.target.value as RoomType)}
-            className="w-full appearance-none rounded-xl border border-white/12 bg-[#0b0d10] py-2.5 pl-3.5 pr-9 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
-          >
-            {sectorSpaces.map((rt) => (
-              <option key={rt.id} value={rt.id}>
-                {rt.label}
-              </option>
+      {/* Space / Zone Type + Architectural Camera Viewpoint */}
+      <div className="space-y-2.5">
+        <div>
+          <label className="block text-xs font-medium text-neutral-300 mb-1.5">
+            Space / Zone Function
+          </label>
+          <div className="relative">
+            <select
+              value={roomType}
+              onChange={(e) => onChangeRoomType(e.target.value as RoomType)}
+              className="w-full appearance-none rounded-xl border border-white/12 bg-[#0b0d10] py-2.5 pl-3.5 pr-9 text-xs font-medium text-white focus:border-[#d4af7a] focus:outline-none"
+            >
+              {sectorSpaces.map((rt) => (
+                <option key={rt.id} value={rt.id}>
+                  {rt.label}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-[11px] font-medium text-neutral-300 mb-1">
+            Staging Camera Viewpoint
+          </label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                {
+                  id: 'eye-level',
+                  label: 'Eye-Level',
+                  sub: 'Front View',
+                },
+                {
+                  id: 'top-view',
+                  label: 'Top View',
+                  sub: 'Dollhouse',
+                },
+                {
+                  id: 'side-view',
+                  label: 'Side View',
+                  sub: 'Elevation',
+                },
+              ] as const
+            ).map((v) => (
+              <button
+                key={v.id}
+                type="button"
+                onClick={() => onChangeCameraAngle(v.id)}
+                className={`rounded-xl border px-2 py-1.5 text-center transition cursor-pointer ${
+                  cameraAngle === v.id
+                    ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                    : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+                }`}
+              >
+                <div className="text-[11px] font-semibold leading-tight">{v.label}</div>
+                <div className="text-[9px] opacity-75">{v.sub}</div>
+              </button>
             ))}
-          </select>
-          <ChevronDown className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-neutral-400" />
+          </div>
         </div>
       </div>
 

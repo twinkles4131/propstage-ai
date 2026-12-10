@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import {
   ActiveStudioTab,
+  CameraAngleView,
   FacilityPhoto,
   PropertyListing,
   PropertySector,
@@ -227,6 +228,7 @@ export default function PropertyAgentStudioPage() {
   const [selectedPresetId, setSelectedPresetId] = useState<string>('modern-minimalist');
   const [customPrompt, setCustomPrompt] = useState<string>('');
   const [referenceImageUrl, setReferenceImageUrl] = useState<string>('');
+  const [cameraAngle, setCameraAngle] = useState<CameraAngleView>('eye-level');
   const [isStaging, setIsStaging] = useState<boolean>(false);
   const [stagingError, setStagingError] = useState<string | null>(null);
   const [isAnalyzingFloorPlan, setIsAnalyzingFloorPlan] = useState<boolean>(false);
@@ -832,6 +834,7 @@ export default function PropertyAgentStudioPage() {
           stylePresetId: selectedPresetId,
           customStylePrompt: customPrompt,
           referenceImageDataUrl: referenceImageUrl,
+          cameraAngle,
         }),
       });
 
@@ -855,11 +858,19 @@ export default function PropertyAgentStudioPage() {
             : customPrompt.trim()
         );
       }
+      if (cameraAngle === 'top-view') {
+        labelParts.push('· Top View');
+      } else if (cameraAngle === 'side-view') {
+        labelParts.push('· Side View');
+      }
 
-      const alignedStagedImage = await alignOrientationToOriginal(
-        activeRoom.originalImageUrl,
-        data.stagedImageDataUrl
-      );
+      const alignedStagedImage =
+        cameraAngle === 'eye-level'
+          ? await alignOrientationToOriginal(
+              activeRoom.originalImageUrl,
+              data.stagedImageDataUrl
+            )
+          : data.stagedImageDataUrl;
 
       const newVariant: StagedVariant = {
         id: `var-${Date.now()}`,
@@ -1313,6 +1324,8 @@ export default function PropertyAgentStudioPage() {
                     onChangeCustomPrompt={setCustomPrompt}
                     referenceImageUrl={referenceImageUrl}
                     onChangeReferenceImage={setReferenceImageUrl}
+                    cameraAngle={cameraAngle}
+                    onChangeCameraAngle={setCameraAngle}
                     isGenerating={isStaging}
                     onGenerateStaging={handleGenerateStaging}
                     errorMessage={stagingError}

@@ -6,7 +6,12 @@ import {
   ROOM_TYPES,
   STAGING_STYLE_PRESETS,
 } from '@/lib/styles-catalog';
-import { PropertySector, PropertySubType, RoomType } from '@/types/staging';
+import {
+  CameraAngleView,
+  PropertySector,
+  PropertySubType,
+  RoomType,
+} from '@/types/staging';
 
 const IMAGE_MODELS = [
   'gemini-3-pro-image-preview',
@@ -51,6 +56,7 @@ export async function POST(req: NextRequest) {
       stylePresetId = 'modern-minimalist',
       customStylePrompt = '',
       referenceImageDataUrl = '',
+      cameraAngle = 'eye-level',
     } = body as {
       roomImageDataUrl: string;
       sector?: PropertySector;
@@ -60,6 +66,7 @@ export async function POST(req: NextRequest) {
       stylePresetId?: string;
       customStylePrompt?: string;
       referenceImageDataUrl?: string;
+      cameraAngle?: CameraAngleView;
     };
 
     if (!roomImageDataUrl) {
@@ -99,21 +106,42 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const angleRules =
+      cameraAngle === 'top-view'
+        ? [
+            `CAMERA VIEWPOINT — TOP VIEW / ISOMETRIC DOLLHOUSE CUTAWAY:`,
+            `1. Render a crisp, photorealistic 3D architectural TOP-DOWN / HIGH ISOMETRIC DOLLHOUSE CUTAWAY VIEW (ceiling removed, looking down at ~55-65 degrees from above) of this EXACT room staged in the requested interior style.`,
+            `2. Preserve the EXACT room proportions, flooring material/color, window wall side, built-in wardrobes/cabinetry positions, and architectural layout from Image 1 so buyers can clearly see the full staged furniture layout from above.`,
+            `3. Clean neutral dark architectural backdrop around the exterior walls of the cutaway room, realistic daylight shadows from the exact window side.`,
+          ]
+        : cameraAngle === 'side-view'
+          ? [
+              `CAMERA VIEWPOINT — ARCHITECTURAL SIDE ELEVATION / PROFILE VIEW:`,
+              `1. Render a clean, photorealistic interior designer SIDE ELEVATION / STRAIGHT-ON ARCHITECTURAL PROFILE VIEW showing the full length of the main wall, ceiling height, flooring line, and staged furniture proportions of this exact room.`,
+              `2. Match the EXACT wall color, flooring finish, lighting fixtures, window frames, and built-in carpentry style from Image 1, staged in the requested interior style.`,
+              `3. Keep vertical lines 100% straight and level with balanced editorial architectural photography lighting.`,
+            ]
+          : [
+              `MANDATORY ORIENTATION & PIXEL-LOCK RULES (CRITICAL — DO NOT VIOLATE):`,
+              `1. NEVER flip, mirror, reverse, or rotate Image 1 horizontally or vertically!`,
+              `2. Every fixed architectural element MUST remain on the EXACT SAME LEFT/RIGHT SIDE and pixel position as in Image 1:`,
+              `   - If windows or balcony doors are on the RIGHT side of Image 1, they MUST stay on the RIGHT side.`,
+              `   - If built-in wardrobes, cabinetry, aircon vents, or doors are on the LEFT side of Image 1, they MUST stay on the LEFT side.`,
+              `   - Keep the exact ceiling height, recessed lights, aircon grilles, baseboards, floor material/plank direction, window frames, exterior skyline/trees view, and exact camera angle/focal length identical to Image 1.`,
+              `3. Edit Image 1 in-place by adding furniture, rugs, curtains, lamps, and decor directly onto the existing empty floor and walls with realistic grounded contact shadows and natural window light coming from the exact window side of Image 1.`,
+            ];
+
     const prompt = [
-      `You are an elite real-estate virtual staging photo editor performing IN-PLACE image editing on Image 1.`,
+      cameraAngle === 'eye-level'
+        ? `You are an elite real-estate virtual staging photo editor performing IN-PLACE image editing on Image 1.`
+        : `You are an elite architectural visualizer and interior designer rendering a multi-angle staged view of Image 1.`,
       `Property Classification: ${subTypeContext}.`,
       `Image 1 is the real property listing photograph of a ${roomLabel}.`,
       referenceImageDataUrl
         ? `Image 2 is ONLY a style moodboard/reference for furniture style, colors, and materials.`
         : '',
       ``,
-      `MANDATORY ORIENTATION & PIXEL-LOCK RULES (CRITICAL — DO NOT VIOLATE):`,
-      `1. NEVER flip, mirror, reverse, or rotate Image 1 horizontally or vertically!`,
-      `2. Every fixed architectural element MUST remain on the EXACT SAME LEFT/RIGHT SIDE and pixel position as in Image 1:`,
-      `   - If windows or balcony doors are on the RIGHT side of Image 1, they MUST stay on the RIGHT side.`,
-      `   - If built-in wardrobes, cabinetry, aircon vents, or doors are on the LEFT side of Image 1, they MUST stay on the LEFT side.`,
-      `   - Keep the exact ceiling height, recessed lights, aircon grilles, baseboards, floor material/plank direction, window frames, exterior skyline/trees view, and exact camera angle/focal length identical to Image 1.`,
-      `3. Edit Image 1 in-place by adding furniture, rugs, curtains, lamps, and decor directly onto the existing empty floor and walls with realistic grounded contact shadows and natural window light coming from the exact window side of Image 1.`,
+      ...angleRules,
       ``,
       `ROOM FUNCTION REQUIREMENT (${roomLabel}):`,
       roomFurnitureGuide,
@@ -121,7 +149,9 @@ export async function POST(req: NextRequest) {
       `INTERIOR STYLING DIRECTION:`,
       ...styleInstructions,
       ``,
-      `Output a single photorealistic high-resolution photograph matching Image 1's exact framing and left-to-right orientation.`,
+      cameraAngle === 'eye-level'
+        ? `Output a single photorealistic high-resolution photograph matching Image 1's exact framing and left-to-right orientation.`
+        : `Output a single photorealistic high-resolution architectural visualization clearly illustrating this staged room from the requested camera angle.`,
     ]
       .filter(Boolean)
       .join('\n');

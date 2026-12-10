@@ -81,6 +81,7 @@ import {
   ReelsCreativeConfig,
   RoomPhoto,
   SuggestedScript,
+  VideoCameraAngle,
   VideoMockup,
   VideoRevealStyle,
   VoiceGender,
@@ -263,6 +264,7 @@ export default function VideoMockupStudio({
   const [tourScope, setTourScope] = useState<'single-room' | 'all-rooms'>('single-room');
   const [spinSpeed, setSpinSpeed] = useState<SpinSpeedPreset>('calm-3d');
   const [revealStyle, setRevealStyle] = useState<VideoRevealStyle>('curtain-wipe');
+  const [videoCameraAngle, setVideoCameraAngle] = useState<VideoCameraAngle>('eye-level');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
 
   // Granular Video Item Selection Controls
@@ -1820,22 +1822,42 @@ export default function VideoMockupStudio({
                 45
               );
             } else {
-              // Strictly within the real staged photograph — smooth slow cinema push-in & pan
+              // Strictly within the real staged photograph — choreographed by chosen Video Camera View!
               ctx.fillStyle = '#090b0f';
               ctx.fillRect(0, 0, outW, outH);
-              const zoom = 1.06 + ease * 0.1;
-              const panX = Math.sin(p * Math.PI) * 0.75 * (rIdx % 2 === 0 ? 1 : -1);
-              const panY = Math.sin(p * Math.PI) * -0.15;
+
+              let zoom = 1.06 + ease * 0.1;
+              let panX = Math.sin(p * Math.PI) * 0.75 * (rIdx % 2 === 0 ? 1 : -1);
+              let panY = Math.sin(p * Math.PI) * -0.15;
+              let cameraBadge = 'EYE-LEVEL WALKTHROUGH';
+
+              if (videoCameraAngle === 'detail-zoom') {
+                zoom = 1.02 + ease * 0.28;
+                panX = (p - 0.5) * 0.45;
+                panY = ease * 0.22;
+                cameraBadge = 'DETAIL ZOOM-IN';
+              } else if (videoCameraAngle === 'top-reveal') {
+                zoom = 1.24 - ease * 0.16;
+                panX = Math.sin(p * Math.PI) * 0.25;
+                panY = -0.85 + ease * 1.45;
+                cameraBadge = 'TOP-TO-FLOOR REVEAL';
+              } else if (videoCameraAngle === 'side-pan') {
+                zoom = 1.22;
+                panX = -0.92 + ease * 1.84;
+                panY = 0;
+                cameraBadge = 'SIDE ELEVATION PAN';
+              }
+
               drawCoverInRect(assets.afterImg, 0, 0, outW, outH, zoom, panX, panY);
 
               ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
               ctx.beginPath();
-              ctx.roundRect(24, 24, 255, 34, 17);
+              ctx.roundRect(24, 24, 275, 34, 17);
               ctx.fill();
               ctx.fillStyle = '#d4af7a';
               ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
               ctx.fillText(
-                `STAGED WALKTHROUGH (${rIdx + 1}/${preparedRooms.length})`,
+                `${cameraBadge} (${rIdx + 1}/${preparedRooms.length})`,
                 40,
                 45
               );
@@ -2820,6 +2842,37 @@ export default function VideoMockupStudio({
                   title={opt.desc}
                   className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
                     revealStyle === opt.id
+                      ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                      : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
+              <Camera className="h-3.5 w-3.5 text-[#d4af7a]" />
+              Video Camera Motion &amp; View
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+              {(
+                [
+                  { id: 'eye-level', label: 'Eye-Level', desc: 'Front walkthrough glide' },
+                  { id: 'detail-zoom', label: 'Zoom-In', desc: 'Smooth macro zoom into staging details' },
+                  { id: 'top-reveal', label: 'Top Reveal', desc: 'High ceiling-down architectural tilt' },
+                  { id: 'side-pan', label: 'Side Pan', desc: 'Left-to-right architectural elevation sweep' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setVideoCameraAngle(opt.id)}
+                  title={opt.desc}
+                  className={`rounded-xl border py-1.5 px-1.5 text-[10px] font-medium transition text-center ${
+                    videoCameraAngle === opt.id
                       ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
                       : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
                   }`}

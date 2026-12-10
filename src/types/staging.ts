@@ -103,6 +103,14 @@ export type VideoRevealStyle =
   | 'side-by-side'
   | 'multi-style-flip';
 
+export type CameraAngleView = 'eye-level' | 'top-view' | 'side-view';
+
+export type VideoCameraAngle =
+  | 'eye-level'
+  | 'detail-zoom'
+  | 'top-reveal'
+  | 'side-pan';
+
 export type AmbientMusicPreset =
   | 'none'
   | 'luxury-lounge'
