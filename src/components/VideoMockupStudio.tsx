@@ -544,10 +544,17 @@ export default function VideoMockupStudio({
     } catch (err: unknown) {
       stopMicHardware();
       setIsMicRecording(false);
+      const rawMsg = err instanceof Error ? err.message : '';
+      const isDenied =
+        rawMsg.toLowerCase().includes('permission') ||
+        rawMsg.toLowerCase().includes('denied') ||
+        rawMsg.toLowerCase().includes('notallowed');
       setErrorMsg(
-        err instanceof Error
-          ? `Microphone access error: ${err.message}`
-          : 'Could not access microphone. Please allow microphone permission or upload an audio file.'
+        isDenied
+          ? 'Microphone permission was blocked by this browser window. To record live, open the link in Chrome or Safari and click Allow Microphone — or click "Upload Voice File" below to attach a Voice Memo (M4A / MP3 / WAV).'
+          : rawMsg
+            ? `Microphone access error: ${rawMsg}`
+            : 'Could not access microphone. Open in Chrome/Safari to allow mic access, or upload an audio file instead.'
       );
     }
   };
@@ -3610,17 +3617,38 @@ export default function VideoMockupStudio({
         </div>
 
         {errorMsg && (
-          <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-2.5 text-xs text-rose-200 space-y-1.5">
-            <p>{errorMsg}</p>
-            {errorMsg.toLowerCase().includes('api key') && (
-              <button
-                type="button"
-                onClick={onOpenApiKeyModal}
-                className="rounded-lg bg-rose-500/25 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500/40"
-              >
-                Connect Gemini API Key →
-              </button>
-            )}
+          <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-2.5 text-xs text-rose-200 space-y-2">
+            <p className="leading-relaxed">{errorMsg}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              {errorMsg.toLowerCase().includes('api key') && (
+                <button
+                  type="button"
+                  onClick={onOpenApiKeyModal}
+                  className="rounded-lg bg-rose-500/25 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-rose-500/40"
+                >
+                  Connect Gemini API Key →
+                </button>
+              )}
+              {errorMsg.toLowerCase().includes('microphone') && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => voiceFileInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#d4af7a] px-2.5 py-1 text-[11px] font-semibold text-[#0b0d10] hover:bg-[#e5c799]"
+                  >
+                    <Upload className="h-3 w-3" />
+                    Upload Voice File (M4A / MP3 / WAV)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setErrorMsg(null)}
+                    className="rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] text-neutral-200 hover:text-white"
+                  >
+                    Dismiss
+                  </button>
+                </>
+              )}
+            </div>
           </div>
         )}
 

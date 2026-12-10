@@ -10,6 +10,10 @@ const nextConfig = {
             key: 'Cache-Control',
             value: 'no-store, no-cache, must-revalidate, max-age=0',
           },
+          {
+            key: 'Permissions-Policy',
+            value: 'microphone=(self)',
+          },
         ],
       },
     ];
