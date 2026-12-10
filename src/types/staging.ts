@@ -109,6 +109,25 @@ export type AmbientMusicPreset =
   | 'warm-acoustic'
   | 'modern-minimal';
 
+export type CaptionStyle = 'classic' | 'tiktok-karaoke';
+
+export interface ReelsCreativeConfig {
+  enableHook: boolean;
+  hookText: string;
+  enableSpecBadges: boolean;
+  priceTag: string;
+  mrtOrLocationTag: string;
+  customHighlightTag: string;
+  enablePollOverlay: boolean;
+  pollPromptText: string;
+  captionStyle: CaptionStyle;
+  enableAgentEndCard: boolean;
+  agentName: string;
+  agencyAndCea: string;
+  contactNumber: string;
+  ctaHeadline: string;
+}
+
 export interface RawVideoStop {
   id: string;
   timestampSec: number;

@@ -57,16 +57,28 @@ import {
   prepareStandingCutoutCanvas,
 } from '@/lib/talking-avatar';
 import {
+  CTA_HEADLINE_PRESETS,
+  drawAgentCtaEndCard,
+  drawKaraokeCaptions,
+  drawPollOverlay,
+  drawSpecCalloutPills,
+  drawViralHookOverlay,
+  POLL_PROMPT_PRESETS,
+  VIRAL_HOOK_PRESETS,
+} from '@/lib/reels-overlays';
+import {
   AmbientMusicPreset,
   AvatarFrameStyle,
   AvatarOption,
   AvatarPosition,
+  CaptionStyle,
   CustomVoiceTrack,
   FacilityPhoto,
   NarrationSource,
   NarrationTone,
   PropertyListing,
   RawVideoStop,
+  ReelsCreativeConfig,
   RoomPhoto,
   SuggestedScript,
   VideoMockup,
@@ -273,6 +285,29 @@ export default function VideoMockupStudio({
   const rawVideoFileInputRef = useRef<HTMLInputElement | null>(null);
   const rawVideoPreviewRef = useRef<HTMLVideoElement | null>(null);
   const [rawStopLabelDraft, setRawStopLabelDraft] = useState<string>('Living Hall');
+
+  // TikTok / IG Reels Creative Viral Kit (Choose Preset OR Type Your Own!)
+  const [showReelsKit, setShowReelsKit] = useState<boolean>(false);
+  const [reelsConfig, setReelsConfig] = useState<ReelsCreativeConfig>({
+    enableHook: false,
+    hookText: VIRAL_HOOK_PRESETS[0].text,
+    enableSpecBadges: false,
+    priceTag: '',
+    mrtOrLocationTag: '',
+    customHighlightTag: '',
+    enablePollOverlay: false,
+    pollPromptText: POLL_PROMPT_PRESETS[0].text,
+    captionStyle: 'tiktok-karaoke',
+    enableAgentEndCard: false,
+    agentName: '',
+    agencyAndCea: '',
+    contactNumber: '',
+    ctaHeadline: CTA_HEADLINE_PRESETS[0].text,
+  });
+
+  const updateReels = (patch: Partial<ReelsCreativeConfig>) => {
+    setReelsConfig((prev) => ({ ...prev, ...patch }));
+  };
 
   // Voice & Narrative Studio State
   const [narrationSource, setNarrationSource] = useState<NarrationSource>('my-voice');
@@ -976,17 +1011,23 @@ export default function VideoMockupStudio({
       : null;
 
     let avatarSource: HTMLImageElement | HTMLCanvasElement | null = null;
-    if (enableAvatar && selectedAvatar) {
-      const wantedSrc =
-        avatarFrameStyle === 'standing' && selectedAvatar.fullBodyImageUrl
-          ? selectedAvatar.fullBodyImageUrl
-          : selectedAvatar.imageUrl;
-      const loadedAv = await loadImage(wantedSrc).catch(() => null);
-      if (loadedAv) {
-        avatarSource =
-          avatarFrameStyle === 'standing'
-            ? prepareStandingCutoutCanvas(loadedAv)
-            : loadedAv;
+    let endCardAvatarImg: HTMLImageElement | null = null;
+    if (selectedAvatar) {
+      if (reelsConfig.enableAgentEndCard && selectedAvatar.imageUrl) {
+        endCardAvatarImg = await loadImage(selectedAvatar.imageUrl).catch(() => null);
+      }
+      if (enableAvatar) {
+        const wantedSrc =
+          avatarFrameStyle === 'standing' && selectedAvatar.fullBodyImageUrl
+            ? selectedAvatar.fullBodyImageUrl
+            : selectedAvatar.imageUrl;
+        const loadedAv = await loadImage(wantedSrc).catch(() => null);
+        if (loadedAv) {
+          avatarSource =
+            avatarFrameStyle === 'standing'
+              ? prepareStandingCutoutCanvas(loadedAv)
+              : loadedAv;
+        }
       }
     }
 
@@ -1257,12 +1298,14 @@ export default function VideoMockupStudio({
     let showcaseMs =
       showRoomShowcase && preparedRooms.length > 0 ? speedConfig.msPerRoomShowcase : 0;
     let facilityEachMs = loadedFacilities.length > 0 ? 3800 : 0;
+    const endCardMs = reelsConfig.enableAgentEndCard ? 3600 : 0;
 
     const baseTotalMs =
       floorPlanMs +
       rawVideoTotalMs +
       (sideBySideMs + showcaseMs) * preparedRooms.length +
-      loadedFacilities.length * facilityEachMs;
+      loadedFacilities.length * facilityEachMs +
+      endCardMs;
 
     const voiceDelaySec = 0.35;
     const voiceTotalMs = decodedVoiceBuffer
@@ -1289,22 +1332,65 @@ export default function VideoMockupStudio({
       floorPlanMs +
         rawVideoTotalMs +
         perRoomTotalMs * preparedRooms.length +
-        loadedFacilities.length * facilityEachMs
+        loadedFacilities.length * facilityEachMs +
+        endCardMs
     );
 
     const drawForegroundOverlays = (globalElapsedMs: number) => {
       const globalSec = globalElapsedMs / 1000;
       const globalProgress = Math.min(1, globalElapsedMs / grandTotalMs);
 
-      if (includeSubtitles && narrationScript.trim()) {
-        drawSubtitleCaption(ctx, {
-          script: narrationScript,
-          progress: globalProgress,
+      if (reelsConfig.enableHook && reelsConfig.hookText.trim()) {
+        drawViralHookOverlay(ctx, {
+          hookText: reelsConfig.hookText,
+          globalSec,
+          outW,
+          outH,
+        });
+      }
+
+      if (reelsConfig.enableSpecBadges) {
+        drawSpecCalloutPills(ctx, {
+          priceTag: reelsConfig.priceTag,
+          mrtOrLocationTag: reelsConfig.mrtOrLocationTag,
+          customHighlightTag: reelsConfig.customHighlightTag,
+          specs: listing.specs,
+          globalSec,
+          outW,
+          outH,
+        });
+      }
+
+      if (reelsConfig.enablePollOverlay && reelsConfig.pollPromptText.trim()) {
+        drawPollOverlay(ctx, {
+          pollPromptText: reelsConfig.pollPromptText,
           outW,
           outH,
           avatarActive: Boolean(avatarSource),
           avatarPosition,
         });
+      }
+
+      if (includeSubtitles && narrationScript.trim()) {
+        if (reelsConfig.captionStyle === 'tiktok-karaoke') {
+          drawKaraokeCaptions(ctx, {
+            script: narrationScript,
+            progress: globalProgress,
+            outW,
+            outH,
+            avatarActive: Boolean(avatarSource),
+            avatarPosition,
+          });
+        } else {
+          drawSubtitleCaption(ctx, {
+            script: narrationScript,
+            progress: globalProgress,
+            outW,
+            outH,
+            avatarActive: Boolean(avatarSource),
+            avatarPosition,
+          });
+        }
       }
 
       if (avatarSource) {
@@ -1633,11 +1719,15 @@ export default function VideoMockupStudio({
                 localP < 0.12 ? 0 : localP > 0.78 ? 1 : (localP - 0.12) / (0.78 - 0.12);
               const wipeEase = 0.5 - 0.5 * Math.cos(wipeRaw * Math.PI);
 
+              const optionLetters = ['A', 'B', 'C', 'D'];
+              const optionPrefix = reelsConfig.enablePollOverlay
+                ? `OPTION ${optionLetters[segIdx] || segIdx + 1}`
+                : `STYLE ${segIdx + 1}/${transitions}`;
               drawCurtainWipeFrame(ctx, {
                 beforeImg: steps[segIdx].img,
                 afterImg: steps[segIdx + 1].img,
                 beforeLabel: steps[segIdx].label,
-                afterLabel: `STYLE ${segIdx + 1}/${transitions} · ${steps[segIdx + 1].label}`,
+                afterLabel: `${optionPrefix} · ${steps[segIdx + 1].label}`,
                 wipeProgress: wipeEase,
                 zoom,
                 outW,
@@ -1824,6 +1914,44 @@ export default function VideoMockupStudio({
         tickFac();
       });
       cumulativeMs += facilityEachMs;
+    }
+
+    // ── SECTION 4: LUXURY AGENT CTA END-CARD (OPTIONAL) ──
+    if (endCardMs > 0) {
+      setRecordingStatus(`${progressPrefix}Closing: Agent Contact & CTA Card...`);
+      const endStart = performance.now();
+      await new Promise<void>((resolveEnd) => {
+        const tickEnd = () => {
+          const elapsed = performance.now() - endStart;
+          const p = Math.min(1, elapsed / endCardMs);
+
+          setRecordingProgress(
+            Math.min(99, Math.round(((cumulativeMs + elapsed) / grandTotalMs) * 100))
+          );
+
+          drawAgentCtaEndCard(ctx, {
+            config: {
+              ...reelsConfig,
+              agentName:
+                reelsConfig.agentName.trim() ||
+                avatarPresenterLabel ||
+                selectedAvatar?.name ||
+                'Property Advisor',
+            },
+            propertyTitle,
+            address: listing.address,
+            avatarImg: endCardAvatarImg,
+            progress: p,
+            outW,
+            outH,
+          });
+
+          if (p < 1) setTimeout(tickEnd, 16);
+          else resolveEnd();
+        };
+        tickEnd();
+      });
+      cumulativeMs += endCardMs;
     }
 
     setRecordingProgress(100);
@@ -3128,6 +3256,228 @@ export default function VideoMockupStudio({
           </div>
         </div>
 
+        {/* ── TIKTOK / IG REELS VIRAL KIT (CHOOSE PRESET OR TYPE YOUR OWN) ── */}
+        <div className="rounded-xl border border-[#d4af7a]/25 bg-[#161a24] p-3 space-y-2.5">
+          <button
+            type="button"
+            onClick={() => setShowReelsKit((prev) => !prev)}
+            className="w-full flex items-center justify-between gap-2 text-left"
+          >
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
+              <Sparkles className="h-3.5 w-3.5 text-[#d4af7a]" />
+              <span>TikTok / IG Reels Viral Kit</span>
+              {(reelsConfig.enableHook ||
+                reelsConfig.enableSpecBadges ||
+                reelsConfig.enablePollOverlay ||
+                reelsConfig.enableAgentEndCard) && (
+                <span className="rounded-full bg-[#d4af7a]/20 px-1.5 py-0.5 text-[9px] text-[#eed4aa]">
+                  Active
+                </span>
+              )}
+            </span>
+            <span className="text-[10px] text-neutral-400">
+              {showReelsKit ? 'Hide ▲' : 'Customize Hooks, Badges, Poll & CTA ▼'}
+            </span>
+          </button>
+
+          {showReelsKit && (
+            <div className="space-y-3 pt-1 border-t border-white/8">
+              {/* 1. Viral Hook Opener */}
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 text-[11px] font-medium text-neutral-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reelsConfig.enableHook}
+                    onChange={(e) => updateReels({ enableHook: e.target.checked })}
+                    className="accent-[#d4af7a]"
+                  />
+                  <span>1. Viral Opening Hook (First 2.5s)</span>
+                </label>
+                {reelsConfig.enableHook && (
+                  <div className="space-y-1 pl-5">
+                    <select
+                      value={
+                        VIRAL_HOOK_PRESETS.some((p) => p.text === reelsConfig.hookText)
+                          ? reelsConfig.hookText
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
+                          updateReels({ hookText: e.target.value });
+                        }
+                      }}
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white focus:border-[#d4af7a] focus:outline-none"
+                    >
+                      {VIRAL_HOOK_PRESETS.map((p) => (
+                        <option key={p.id} value={p.text}>
+                          Preset: {p.label}
+                        </option>
+                      ))}
+                      <option value="__custom__">Custom Hook (Typed Below)</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={reelsConfig.hookText}
+                      onChange={(e) => updateReels({ hookText: e.target.value })}
+                      placeholder="Or type your own scroll-stopping hook..."
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2.5 py-1.5 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Floating Property Spec / Price / MRT Callouts */}
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 text-[11px] font-medium text-neutral-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reelsConfig.enableSpecBadges}
+                    onChange={(e) => updateReels({ enableSpecBadges: e.target.checked })}
+                    className="accent-[#d4af7a]"
+                  />
+                  <span>2. Floating Price / MRT / Highlight Pills</span>
+                </label>
+                {reelsConfig.enableSpecBadges && (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 pl-5">
+                    <input
+                      type="text"
+                      value={reelsConfig.priceTag}
+                      onChange={(e) => updateReels({ priceTag: e.target.value })}
+                      placeholder="Price (e.g. $2.1M)"
+                      className="rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={reelsConfig.mrtOrLocationTag}
+                      onChange={(e) => updateReels({ mrtOrLocationTag: e.target.value })}
+                      placeholder="MRT (e.g. 3m MRT)"
+                      className="rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={reelsConfig.customHighlightTag}
+                      onChange={(e) => updateReels({ customHighlightTag: e.target.value })}
+                      placeholder="Tag (e.g. High Floor)"
+                      className="rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 3. A / B / C Style Poll Overlay */}
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 text-[11px] font-medium text-neutral-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reelsConfig.enablePollOverlay}
+                    onChange={(e) => updateReels({ enablePollOverlay: e.target.checked })}
+                    className="accent-[#d4af7a]"
+                  />
+                  <span>3. &ldquo;A / B / C&rdquo; Comment Poll Overlay</span>
+                </label>
+                {reelsConfig.enablePollOverlay && (
+                  <div className="space-y-1 pl-5">
+                    <select
+                      value={
+                        POLL_PROMPT_PRESETS.some((p) => p.text === reelsConfig.pollPromptText)
+                          ? reelsConfig.pollPromptText
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
+                          updateReels({ pollPromptText: e.target.value });
+                        }
+                      }}
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white focus:border-[#d4af7a] focus:outline-none"
+                    >
+                      {POLL_PROMPT_PRESETS.map((p) => (
+                        <option key={p.id} value={p.text}>
+                          Preset: {p.label}
+                        </option>
+                      ))}
+                      <option value="__custom__">Custom Poll Question (Typed Below)</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={reelsConfig.pollPromptText}
+                      onChange={(e) => updateReels({ pollPromptText: e.target.value })}
+                      placeholder="Or type your own comment-poll question..."
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2.5 py-1.5 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Luxury Agent CTA End-Card */}
+              <div className="space-y-1.5">
+                <label className="flex items-center gap-2 text-[11px] font-medium text-neutral-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={reelsConfig.enableAgentEndCard}
+                    onChange={(e) => updateReels({ enableAgentEndCard: e.target.checked })}
+                    className="accent-[#d4af7a]"
+                  />
+                  <span>4. Agent Business End-Card (CEA &amp; WhatsApp CTA)</span>
+                </label>
+                {reelsConfig.enableAgentEndCard && (
+                  <div className="space-y-1.5 pl-5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                      <input
+                        type="text"
+                        value={reelsConfig.agentName}
+                        onChange={(e) => updateReels({ agentName: e.target.value })}
+                        placeholder="Agent Name (e.g. Giselle Lim)"
+                        className="rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={reelsConfig.agencyAndCea}
+                        onChange={(e) => updateReels({ agencyAndCea: e.target.value })}
+                        placeholder="Agency & CEA (e.g. ERA · R012345A)"
+                        className="rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      value={reelsConfig.contactNumber}
+                      onChange={(e) => updateReels({ contactNumber: e.target.value })}
+                      placeholder="WhatsApp / Contact (e.g. +65 9123 4567)"
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                    />
+                    <select
+                      value={
+                        CTA_HEADLINE_PRESETS.some((p) => p.text === reelsConfig.ctaHeadline)
+                          ? reelsConfig.ctaHeadline
+                          : '__custom__'
+                      }
+                      onChange={(e) => {
+                        if (e.target.value !== '__custom__') {
+                          updateReels({ ctaHeadline: e.target.value });
+                        }
+                      }}
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white focus:border-[#d4af7a] focus:outline-none"
+                    >
+                      {CTA_HEADLINE_PRESETS.map((p) => (
+                        <option key={p.id} value={p.text}>
+                          Preset CTA: {p.label}
+                        </option>
+                      ))}
+                      <option value="__custom__">Custom CTA (Typed Below)</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={reelsConfig.ctaHeadline}
+                      onChange={(e) => updateReels({ ctaHeadline: e.target.value })}
+                      placeholder="Or type your own call-to-action..."
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2.5 py-1.5 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
         {/* Aspect Ratio + Titles & Captions */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
@@ -3177,6 +3527,18 @@ export default function VideoMockupStudio({
               <Captions className="h-3 w-3 text-[#d4af7a]" />
               Captions
             </label>
+            {includeSubtitles && (
+              <select
+                value={reelsConfig.captionStyle}
+                onChange={(e) =>
+                  updateReels({ captionStyle: e.target.value as CaptionStyle })
+                }
+                className="rounded-md border border-white/12 bg-[#0b0d10] px-1.5 py-0.5 text-[10px] text-[#eed4aa] focus:border-[#d4af7a] focus:outline-none"
+              >
+                <option value="tiktok-karaoke">TikTok Bold</option>
+                <option value="classic">Classic Bar</option>
+              </select>
+            )}
           </div>
         </div>
 

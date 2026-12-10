@@ -275,6 +275,17 @@ export const STAGING_STYLE_PRESETS: StagingStylePreset[] = [
     highlights: ['Ash & Walnut Timber', 'Oatmeal Linen', 'Wabi-Sabi Ceramics'],
   },
   {
+    id: 'cozy-evening-glow',
+    name: 'Cozy Evening Glow (Day → Night)',
+    sectors: ['residential', 'commercial', 'others'],
+    category: 'Warm & Natural',
+    tagline: 'Golden-hour sunset mood, warm cove lighting & glowing table lamps',
+    promptDirective:
+      'Cozy Evening Glow Day-to-Night staging aesthetic: warm golden-hour sunset & twilight ambiance outside the windows, inviting 2700K warm glowing floor and table lamps switched on, subtle warm concealed ceiling cove lighting, plush layered neutral textiles, warm timber tones, and luxurious hotel-lounge evening coziness while keeping exact wall/window geometry intact.',
+    palette: ['#F6E7D4', '#D9A76C', '#6A4A35', '#1C1816'],
+    highlights: ['Golden-Hour Twilight', 'Warm 2700K Lamps', 'Cozy Hotel Glow'],
+  },
+  {
     id: 'quiet-luxury-penthouse',
     name: 'Quiet Luxury Condo / Penthouse',
     sectors: ['residential'],
