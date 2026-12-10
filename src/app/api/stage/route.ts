@@ -173,12 +173,15 @@ export async function POST(req: NextRequest) {
         }
       } catch (err: unknown) {
         lastError = err;
-        const msg = err instanceof Error ? err.message : String(err);
-        if (
-          !msg.includes('404') &&
-          !msg.toLowerCase().includes('not found') &&
-          !msg.toLowerCase().includes('not supported')
-        ) {
+        const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+        const canFallback =
+          msg.includes('404') ||
+          msg.includes('429') ||
+          msg.includes('resource_exhausted') ||
+          msg.includes('quota') ||
+          msg.includes('not found') ||
+          msg.includes('not supported');
+        if (!canFallback) {
           break;
         }
       }
