@@ -4,7 +4,6 @@ import { createGeminiClient, parseDataUrl, resolveApiKey } from '@/lib/gemini-se
 const IMAGE_MODELS = [
   'gemini-3-pro-image-preview',
   'gemini-2.5-flash-image',
-  'gemini-2.0-flash-exp-image-generation',
 ];
 
 export async function POST(req: NextRequest) {

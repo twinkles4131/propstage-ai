@@ -11,8 +11,21 @@ import { PropertySector, PropertySubType, RoomType } from '@/types/staging';
 const IMAGE_MODELS = [
   'gemini-3-pro-image-preview',
   'gemini-2.5-flash-image',
-  'gemini-2.0-flash-exp-image-generation',
 ];
+
+function formatFriendlyGeminiError(rawMsg: string): string {
+  const lower = rawMsg.toLowerCase();
+  if (lower.includes('prepayment') || lower.includes('"code":402') || lower.includes('402')) {
+    return 'Gemini API billing has $0 prepay balance (402). Add a minimum prepay credit in Google AI Studio (https://aistudio.google.com/billing) under your Property staging project to unlock image staging.';
+  }
+  if (
+    (lower.includes('429') || lower.includes('resource_exhausted') || lower.includes('quota')) &&
+    (lower.includes('limit: 0') || lower.includes('free_tier'))
+  ) {
+    return 'Gemini image generation has 0 free-tier quota on this API key (429). Connect an API key from a paid/prepay project in Google AI Studio (https://aistudio.google.com/billing).';
+  }
+  return rawMsg;
+}
 
 export async function POST(req: NextRequest) {
   try {
@@ -139,6 +152,7 @@ export async function POST(req: NextRequest) {
 
     const ai = createGeminiClient(apiKey);
     let lastError: unknown = null;
+    let primaryBillingOrQuotaError: string | null = null;
 
     for (const modelName of IMAGE_MODELS) {
       try {
@@ -173,7 +187,18 @@ export async function POST(req: NextRequest) {
         }
       } catch (err: unknown) {
         lastError = err;
-        const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+        const rawMsg = err instanceof Error ? err.message : String(err);
+        const msg = rawMsg.toLowerCase();
+        if (
+          !primaryBillingOrQuotaError &&
+          (msg.includes('402') ||
+            msg.includes('429') ||
+            msg.includes('prepayment') ||
+            msg.includes('resource_exhausted') ||
+            msg.includes('quota'))
+        ) {
+          primaryBillingOrQuotaError = rawMsg;
+        }
         const canFallback =
           msg.includes('404') ||
           msg.includes('429') ||
@@ -187,11 +212,15 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const errMsg =
-      lastError instanceof Error
+    const rawErrMsg =
+      primaryBillingOrQuotaError ||
+      (lastError instanceof Error
         ? lastError.message
-        : 'Gemini did not return an edited image. Check your API key permissions and quota.';
-    return NextResponse.json({ error: 'GENERATION_FAILED', message: errMsg }, { status: 500 });
+        : 'Gemini did not return an edited image. Check your API key permissions and quota.');
+    return NextResponse.json(
+      { error: 'GENERATION_FAILED', message: formatFriendlyGeminiError(rawErrMsg) },
+      { status: 500 }
+    );
   } catch (error: unknown) {
     const message = error instanceof Error ? error.message : 'Unexpected server error';
     return NextResponse.json({ error: 'SERVER_ERROR', message }, { status: 500 });
