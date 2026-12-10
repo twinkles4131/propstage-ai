@@ -20,6 +20,7 @@ import {
   PropertyListing,
   PropertySector,
   PropertySubType,
+  RawVideoStop,
   RoomPhoto,
   RoomType,
   StagedVariant,
@@ -229,9 +230,6 @@ export default function PropertyAgentStudioPage() {
   const [isStaging, setIsStaging] = useState<boolean>(false);
   const [stagingError, setStagingError] = useState<string | null>(null);
   const [isAnalyzingFloorPlan, setIsAnalyzingFloorPlan] = useState<boolean>(false);
-
-  // 3D AI depth state
-  const [isGeneratingDepth, setIsGeneratingDepth] = useState<boolean>(false);
 
   // API key state
   const [apiKey, setApiKey] = useState<string>('');
@@ -898,49 +896,52 @@ export default function PropertyAgentStudioPage() {
     updateActiveRoom((r) => ({ ...r, original360Url: undefined }));
   };
 
-  // Enhance 3D depth relief for the active room photo (never invents walls)
-  const handleGenerateAiDepth = async () => {
-    if (!activeRoom || !activeRoom.originalImageUrl) return;
-    const targetImg = activeVariant?.imageUrl || activeRoom.originalImageUrl;
-    setIsGeneratingDepth(true);
-    setStagingError(null);
+  // Raw walkthrough video upload + freeze-frame staging stop handlers (persisted across tabs!)
+  const handleSetRawWalkthroughVideo = (videoUrl?: string, fileName?: string) => {
+    updateActiveListing((l) => ({
+      ...l,
+      rawWalkthroughVideoUrl: videoUrl,
+      rawWalkthroughVideoName: fileName,
+      rawVideoStops: videoUrl ? l.rawVideoStops || [] : [],
+    }));
+  };
 
-    try {
-      const encodedTargetImg = await ensureImageDataUrl(targetImg);
-      const res = await fetch('/api/depth', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
-        },
-        body: JSON.stringify({
-          imageDataUrl: encodedTargetImg,
-          mode: 'depth',
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || 'Failed to compute AI depth.');
-      }
+  const handleUpdateRawVideoStops = (stops: RawVideoStop[]) => {
+    updateActiveListing((l) => ({
+      ...l,
+      rawVideoStops: stops,
+    }));
+  };
 
-      if (activeVariant) {
-        updateActiveRoom((r) => ({
-          ...r,
-          variants: r.variants.map((v) =>
-            v.id === activeVariant.id
-              ? {
-                  ...v,
-                  depthMapUrl: data.resultDataUrl,
-                }
-              : v
-          ),
-        }));
-      }
-    } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Failed to compute AI depth.');
-    } finally {
-      setIsGeneratingDepth(false);
-    }
+  const handleStageCapturedVideoFrame = (
+    stopId: string,
+    label: string,
+    frameDataUrl: string
+  ) => {
+    if (!activeListing) return;
+    const newRoomId = `vidframe-${Date.now()}`;
+    const defaultType: RoomType =
+      getRoomTypesForSector(activeListing.sector).find((t) => t.id !== 'bathroom')?.id ||
+      'living_room';
+    const newRoom: RoomPhoto = {
+      id: newRoomId,
+      name: label.trim() || 'Video Frame Space',
+      roomType: defaultType,
+      originalImageUrl: frameDataUrl,
+      includeInTour: true,
+      variants: [],
+      activeVariantId: null,
+      videos: [],
+    };
+    updateActiveListing((l) => ({
+      ...l,
+      rooms: [...l.rooms, newRoom],
+      rawVideoStops: (l.rawVideoStops || []).map((s) =>
+        s.id === stopId ? { ...s, linkedRoomId: newRoomId } : s
+      ),
+    }));
+    setActiveRoomId(newRoomId);
+    setActiveTab('staging');
   };
 
   const handleAddRoomVideo = (roomId: string, video: VideoMockup) => {
@@ -1327,12 +1328,9 @@ export default function PropertyAgentStudioPage() {
                 <Room3DViewer
                   imageUrl={activeVariant?.imageUrl || activeRoom.originalImageUrl}
                   styleLabel={activeVariant?.styleLabel || 'Original Unstaged Photo'}
-                  aiDepthMapUrl={activeVariant?.depthMapUrl}
                   original360Url={activeRoom.original360Url}
                   onUploadOriginal360={handleUploadOriginal360}
                   onRemoveOriginal360={handleRemoveOriginal360}
-                  onGenerateAiDepth={handleGenerateAiDepth}
-                  isGeneratingDepth={isGeneratingDepth}
                 />
               </div>
             )}
@@ -1358,6 +1356,9 @@ export default function PropertyAgentStudioPage() {
                   onAutoSortRoomsForTour={handleAutoSortRoomsForTour}
                   onAddRoomVideo={handleAddRoomVideo}
                   onAddCombinedVideo={handleAddCombinedVideo}
+                  onSetRawWalkthroughVideo={handleSetRawWalkthroughVideo}
+                  onUpdateRawVideoStops={handleUpdateRawVideoStops}
+                  onStageCapturedVideoFrame={handleStageCapturedVideoFrame}
                   apiKey={apiKey}
                   onOpenApiKeyModal={() => setIsKeyModalOpen(true)}
                 />

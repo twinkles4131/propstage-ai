@@ -7,6 +7,7 @@ import {
   ArrowUp,
   ArrowUpDown,
   Building2,
+  Camera,
   Captions,
   CheckCircle2,
   Clapperboard,
@@ -15,11 +16,14 @@ import {
   FileSpreadsheet,
   Film,
   Gauge,
+  Layers,
   Loader2,
   MapPin,
   Mic,
   MicOff,
   Monitor,
+  Music,
+  Pause,
   Play,
   Smartphone,
   Sparkles,
@@ -38,6 +42,12 @@ import {
   VIDEO_MOTION_PRESETS,
 } from '@/lib/styles-catalog';
 import { ensureImageDataUrl } from '@/lib/image-utils';
+import { AMBIENT_MUSIC_OPTIONS, startAmbientMusicBed } from '@/lib/ambient-music';
+import {
+  drawCoverInRect as drawCoverMediaInRect,
+  drawCurtainWipeFrame,
+  drawSideBySideFrame,
+} from '@/lib/video-reveals';
 import {
   buildFreeTemplateScript,
   DEFAULT_AVATARS,
@@ -47,6 +57,7 @@ import {
   prepareStandingCutoutCanvas,
 } from '@/lib/talking-avatar';
 import {
+  AmbientMusicPreset,
   AvatarFrameStyle,
   AvatarOption,
   AvatarPosition,
@@ -55,9 +66,11 @@ import {
   NarrationSource,
   NarrationTone,
   PropertyListing,
+  RawVideoStop,
   RoomPhoto,
   SuggestedScript,
   VideoMockup,
+  VideoRevealStyle,
   VoiceGender,
   VoiceOption,
 } from '@/types/staging';
@@ -80,6 +93,9 @@ interface VideoMockupStudioProps {
   onAutoSortRoomsForTour: () => void;
   onAddRoomVideo: (roomId: string, video: VideoMockup) => void;
   onAddCombinedVideo: (video: VideoMockup) => void;
+  onSetRawWalkthroughVideo: (videoUrl?: string, fileName?: string) => void;
+  onUpdateRawVideoStops: (stops: RawVideoStop[]) => void;
+  onStageCapturedVideoFrame: (stopId: string, label: string, frameDataUrl: string) => void;
   apiKey: string;
   onOpenApiKeyModal: () => void;
 }
@@ -226,20 +242,37 @@ export default function VideoMockupStudio({
   onAutoSortRoomsForTour,
   onAddRoomVideo,
   onAddCombinedVideo,
+  onSetRawWalkthroughVideo,
+  onUpdateRawVideoStops,
+  onStageCapturedVideoFrame,
   apiKey,
   onOpenApiKeyModal,
 }: VideoMockupStudioProps) {
   const [tourScope, setTourScope] = useState<'single-room' | 'all-rooms'>('single-room');
   const [spinSpeed, setSpinSpeed] = useState<SpinSpeedPreset>('calm-3d');
+  const [revealStyle, setRevealStyle] = useState<VideoRevealStyle>('curtain-wipe');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
 
   // Granular Video Item Selection Controls
   const [includeFloorPlanSlide, setIncludeFloorPlanSlide] = useState(true);
+  const [includeRawVideo, setIncludeRawVideo] = useState(true);
   const [includeBeforeAfter, setIncludeBeforeAfter] = useState(true);
   const [includeRoomShowcase, setIncludeRoomShowcase] = useState(true);
   const [includeFacilitiesFinale, setIncludeFacilitiesFinale] = useState(true);
   const [includeWatermark, setIncludeWatermark] = useState(true);
   const [includeSubtitles, setIncludeSubtitles] = useState(false);
+
+  // Ambient Background Music State
+  const [musicPreset, setMusicPreset] = useState<AmbientMusicPreset>('luxury-lounge');
+  const [isPreviewingMusic, setIsPreviewingMusic] = useState(false);
+  const previewMusicCtxRef = useRef<AudioContext | null>(null);
+  const previewMusicStopRef = useRef<(() => void) | null>(null);
+  const previewMusicTimeoutRef = useRef<number | null>(null);
+
+  // Raw Uploaded Walkthrough Video Controls
+  const rawVideoFileInputRef = useRef<HTMLInputElement | null>(null);
+  const rawVideoPreviewRef = useRef<HTMLVideoElement | null>(null);
+  const [rawStopLabelDraft, setRawStopLabelDraft] = useState<string>('Living Hall');
 
   // Voice & Narrative Studio State
   const [narrationSource, setNarrationSource] = useState<NarrationSource>('my-voice');
@@ -310,7 +343,7 @@ export default function VideoMockupStudio({
     }
   }, [voiceGender, voiceName]);
 
-  // Cleanup microphone streams on unmount
+  // Cleanup microphone & preview music streams on unmount
   useEffect(() => {
     return () => {
       if (micTimerRef.current) window.clearInterval(micTimerRef.current);
@@ -320,6 +353,13 @@ export default function VideoMockupStudio({
       }
       if (micAudioCtxRef.current) {
         micAudioCtxRef.current.close().catch(() => {});
+      }
+      if (previewMusicTimeoutRef.current) {
+        window.clearTimeout(previewMusicTimeoutRef.current);
+      }
+      if (previewMusicStopRef.current) previewMusicStopRef.current();
+      if (previewMusicCtxRef.current) {
+        previewMusicCtxRef.current.close().catch(() => {});
       }
     };
   }, []);
@@ -568,6 +608,138 @@ export default function VideoMockupStudio({
     }
   };
 
+  // ── AMBIENT BACKGROUND MUSIC PREVIEW ──
+  const stopMusicPreview = () => {
+    if (previewMusicTimeoutRef.current) {
+      window.clearTimeout(previewMusicTimeoutRef.current);
+      previewMusicTimeoutRef.current = null;
+    }
+    if (previewMusicStopRef.current) {
+      previewMusicStopRef.current();
+      previewMusicStopRef.current = null;
+    }
+    if (previewMusicCtxRef.current) {
+      previewMusicCtxRef.current.close().catch(() => {});
+      previewMusicCtxRef.current = null;
+    }
+    setIsPreviewingMusic(false);
+  };
+
+  const handleToggleMusicPreview = async () => {
+    if (isPreviewingMusic) {
+      stopMusicPreview();
+      return;
+    }
+    if (musicPreset === 'none') return;
+    try {
+      const AudioContextCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const aCtx = new AudioContextCtor();
+      if (aCtx.state === 'suspended') await aCtx.resume();
+      previewMusicCtxRef.current = aCtx;
+      const stopFn = startAmbientMusicBed(aCtx, aCtx.destination, musicPreset, 12, false);
+      previewMusicStopRef.current = stopFn;
+      setIsPreviewingMusic(true);
+      previewMusicTimeoutRef.current = window.setTimeout(() => {
+        stopMusicPreview();
+      }, 12200);
+    } catch {
+      stopMusicPreview();
+    }
+  };
+
+  // ── RAW WALKTHROUGH VIDEO UPLOAD & FREEZE-FRAME ROOM CAPTURE ──
+  const rawVideoStops = listing.rawVideoStops || [];
+
+  const handleUploadRawVideo = (file: File) => {
+    setErrorMsg(null);
+    if (!file.type.startsWith('video/') && !file.name.match(/\.(mp4|mov|webm|m4v)$/i)) {
+      setErrorMsg('Please upload a valid video file (MP4, MOV, or WebM).');
+      return;
+    }
+    const videoUrl = URL.createObjectURL(file);
+    onSetRawWalkthroughVideo(videoUrl, file.name);
+    setIncludeRawVideo(true);
+  };
+
+  const handleCaptureRawVideoStop = () => {
+    const vid = rawVideoPreviewRef.current;
+    if (!vid || !vid.videoWidth || !vid.videoHeight) {
+      setErrorMsg('Wait for the uploaded video to load, then scrub to a room angle and capture.');
+      return;
+    }
+    vid.pause();
+    const maxW = 1280;
+    const scale = Math.min(1, maxW / vid.videoWidth);
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(vid.videoWidth * scale));
+    c.height = Math.max(1, Math.round(vid.videoHeight * scale));
+    const cctx = c.getContext('2d');
+    if (!cctx) return;
+    cctx.drawImage(vid, 0, 0, c.width, c.height);
+    const frameDataUrl = c.toDataURL('image/jpeg', 0.92);
+
+    const stopLabel =
+      rawStopLabelDraft.trim() || `Room Stop ${rawVideoStops.length + 1}`;
+    const newStop: RawVideoStop = {
+      id: `stop-${Date.now()}`,
+      timestampSec: Number(vid.currentTime.toFixed(2)),
+      label: stopLabel,
+      rawFrameDataUrl: frameDataUrl,
+    };
+    const nextStops = [...rawVideoStops, newStop].sort(
+      (a, b) => a.timestampSec - b.timestampSec
+    );
+    onUpdateRawVideoStops(nextStops);
+    setRawStopLabelDraft(`Room Stop ${nextStops.length + 1}`);
+  };
+
+  const handleUpdateRawStop = (stopId: string, patch: Partial<RawVideoStop>) => {
+    onUpdateRawVideoStops(
+      rawVideoStops.map((s) => (s.id === stopId ? { ...s, ...patch } : s))
+    );
+  };
+
+  const handleUploadAfterForStop = async (stopId: string, file: File) => {
+    try {
+      const rawUrl = URL.createObjectURL(file);
+      const img = await loadImage(rawUrl);
+      URL.revokeObjectURL(rawUrl);
+      const maxW = 1440;
+      const scale = Math.min(1, maxW / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      const cctx = c.getContext('2d');
+      if (!cctx) return;
+      cctx.drawImage(img, 0, 0, c.width, c.height);
+      handleUpdateRawStop(stopId, { customAfterImageUrl: c.toDataURL('image/jpeg', 0.92) });
+    } catch {
+      setErrorMsg('Could not read uploaded After image for that video stop.');
+    }
+  };
+
+  const handleDeleteRawStop = (stopId: string) => {
+    onUpdateRawVideoStops(rawVideoStops.filter((s) => s.id !== stopId));
+  };
+
+  const resolveStopAfterMedia = (stop: RawVideoStop): { imageUrl: string; styleLabel: string } | null => {
+    if (stop.customAfterImageUrl) {
+      return { imageUrl: stop.customAfterImageUrl, styleLabel: 'Custom Staged' };
+    }
+    if (stop.linkedRoomId) {
+      const room = allRooms.find((r) => r.id === stop.linkedRoomId);
+      if (room) {
+        const media = getRoomActiveMedia(room);
+        if (media.isStaged) {
+          return { imageUrl: media.imageUrl, styleLabel: media.styleLabel };
+        }
+      }
+    }
+    return null;
+  };
+
   // ── NARRATIVE SCRIPT HELPERS (FREE TEMPLATE + AI SUGGESTIONS) ──
   const handleAutoDraftFreeScript = () => {
     setErrorMsg(null);
@@ -701,6 +873,7 @@ export default function VideoMockupStudio({
   const recordWalkthroughSequence = async (opts: {
     targetRooms: RoomPhoto[];
     showFloorPlan: boolean;
+    showRawVideo: boolean;
     showBeforeAfter: boolean;
     showRoomShowcase: boolean;
     selectedFacilities: FacilityPhoto[];
@@ -714,20 +887,24 @@ export default function VideoMockupStudio({
     const {
       targetRooms,
       showFloorPlan,
+      showRawVideo,
       showBeforeAfter,
       showRoomShowcase,
       selectedFacilities,
       progressPrefix,
     } = opts;
 
+    stopMusicPreview();
+
     const validRooms = targetRooms.filter((r) => Boolean(r.originalImageUrl));
     const willShowFloorPlan = Boolean(showFloorPlan && listing.floorPlanImageUrl);
+    const willShowRawVideo = Boolean(showRawVideo && listing.rawWalkthroughVideoUrl);
     const willShowRooms = validRooms.length > 0 && (showBeforeAfter || showRoomShowcase);
     const willShowFacilities = selectedFacilities.length > 0;
 
-    if (!willShowFloorPlan && !willShowRooms && !willShowFacilities) {
+    if (!willShowFloorPlan && !willShowRawVideo && !willShowRooms && !willShowFacilities) {
       throw new Error(
-        'Select at least one item to show in the video (Floor Plan, Before/After, 360°/Glide, or Facilities).'
+        'Select at least one item to show in the video (Floor Plan, Uploaded Video, Before/After, 360°/Glide, or Facilities).'
       );
     }
 
@@ -749,6 +926,10 @@ export default function VideoMockupStudio({
     const preparedRooms = willShowRooms
       ? validRooms.map((room) => {
           const media = getRoomActiveMedia(room);
+          const allStagedVars = room.variants
+            .filter((v) => v.stylePresetId !== 'original')
+            .slice(0, 4)
+            .map((v) => ({ styleLabel: v.styleLabel, imageUrl: v.imageUrl }));
           return {
             id: room.id,
             name: room.name,
@@ -756,6 +937,7 @@ export default function VideoMockupStudio({
             originalImageUrl: room.originalImageUrl,
             imageUrl: media.imageUrl,
             original360Url: media.original360Url,
+            allStagedVars,
           };
         })
       : [];
@@ -811,6 +993,7 @@ export default function VideoMockupStudio({
     const roomAssets: Array<{
       beforeImg: HTMLImageElement;
       afterImg: HTMLImageElement;
+      extraStyleImgs: Array<{ styleLabel: string; img: HTMLImageElement }>;
       scene360: THREE.Scene | null;
       dispose360: (() => void) | null;
     }> = [];
@@ -818,6 +1001,16 @@ export default function VideoMockupStudio({
     for (const pr of preparedRooms) {
       const beforeImg = await loadImage(pr.originalImageUrl);
       const afterImg = await loadImage(pr.imageUrl);
+
+      const extraStyleImgs: Array<{ styleLabel: string; img: HTMLImageElement }> = [];
+      if (revealStyle === 'multi-style-flip' && pr.allStagedVars.length > 1) {
+        for (const sv of pr.allStagedVars) {
+          const loadedSv = await loadImage(sv.imageUrl).catch(() => null);
+          if (loadedSv) {
+            extraStyleImgs.push({ styleLabel: sv.styleLabel, img: loadedSv });
+          }
+        }
+      }
 
       let scene360: THREE.Scene | null = null;
       let dispose360: (() => void) | null = null;
@@ -842,7 +1035,52 @@ export default function VideoMockupStudio({
         };
       }
 
-      roomAssets.push({ beforeImg, afterImg, scene360, dispose360 });
+      roomAssets.push({ beforeImg, afterImg, extraStyleImgs, scene360, dispose360 });
+    }
+
+    // Prepare uploaded raw walkthrough video + its staged freeze-frame reveals
+    let rawVideoEl: HTMLVideoElement | null = null;
+    let rawVideoDurationSec = 0;
+    const loadedRawStops: Array<{
+      timestampSec: number;
+      label: string;
+      beforeImg: HTMLImageElement;
+      afterImg: HTMLImageElement;
+      styleLabel: string;
+    }> = [];
+
+    if (willShowRawVideo && listing.rawWalkthroughVideoUrl) {
+      rawVideoEl = document.createElement('video');
+      rawVideoEl.src = listing.rawWalkthroughVideoUrl;
+      rawVideoEl.muted = true;
+      rawVideoEl.playsInline = true;
+      rawVideoEl.crossOrigin = 'anonymous';
+      await new Promise<void>((resolveVid) => {
+        if (!rawVideoEl) return resolveVid();
+        rawVideoEl.onloadedmetadata = () => resolveVid();
+        rawVideoEl.onerror = () => resolveVid();
+      });
+      rawVideoDurationSec =
+        rawVideoEl.duration && Number.isFinite(rawVideoEl.duration)
+          ? Math.min(90, rawVideoEl.duration)
+          : 0;
+
+      for (const st of rawVideoStops) {
+        const afterInfo = resolveStopAfterMedia(st);
+        if (!afterInfo) continue;
+        const bImg = await loadImage(st.rawFrameDataUrl).catch(() => null);
+        const aImg = await loadImage(afterInfo.imageUrl).catch(() => null);
+        if (bImg && aImg) {
+          loadedRawStops.push({
+            timestampSec: st.timestampSec,
+            label: st.label,
+            beforeImg: bImg,
+            afterImg: aImg,
+            styleLabel: afterInfo.styleLabel,
+          });
+        }
+      }
+      loadedRawStops.sort((a, b) => a.timestampSec - b.timestampSec);
     }
 
     const loadedFacilities: Array<{ name: string; img: HTMLImageElement }> = [];
@@ -853,13 +1091,14 @@ export default function VideoMockupStudio({
       }
     }
 
-    // Decode audio & extract real-time 60fps speech amplitude envelope for Talking Avatar lip-sync
+    // Decode voice audio AND/OR spin up AudioContext for ambient background music
     let audioCtx: AudioContext | null = null;
     let decodedVoiceBuffer: AudioBuffer | null = null;
     let audioStreamDest: MediaStreamAudioDestinationNode | null = null;
     let speechEnvelope: Float32Array | null = null;
+    const wantsMusic = musicPreset !== 'none';
 
-    if (voiceAudioUrl) {
+    if (voiceAudioUrl || wantsMusic) {
       try {
         const AudioContextCtor =
           window.AudioContext ||
@@ -868,29 +1107,31 @@ export default function VideoMockupStudio({
         if (audioCtx.state === 'suspended') {
           await audioCtx.resume();
         }
-        const audioRes = await fetch(voiceAudioUrl);
-        const audioArrayBuf = await audioRes.arrayBuffer();
-        decodedVoiceBuffer = await audioCtx.decodeAudioData(audioArrayBuf);
-        speechEnvelope = extractSpeechEnvelope(decodedVoiceBuffer, 60);
         audioStreamDest = audioCtx.createMediaStreamDestination();
+
+        if (voiceAudioUrl) {
+          const audioRes = await fetch(voiceAudioUrl);
+          const audioArrayBuf = await audioRes.arrayBuffer();
+          decodedVoiceBuffer = await audioCtx.decodeAudioData(audioArrayBuf);
+          speechEnvelope = extractSpeechEnvelope(decodedVoiceBuffer, 60);
+        }
       } catch {
         decodedVoiceBuffer = null;
-        audioStreamDest = null;
         speechEnvelope = null;
       }
     }
 
     const videoStream = outCanvas.captureStream(60);
-    const combinedStream =
-      audioStreamDest && decodedVoiceBuffer
-        ? new MediaStream([
-            ...videoStream.getVideoTracks(),
-            ...audioStreamDest.stream.getAudioTracks(),
-          ])
-        : videoStream;
+    const hasAudioTrack = Boolean(audioStreamDest && (decodedVoiceBuffer || wantsMusic));
+    const combinedStream = hasAudioTrack && audioStreamDest
+      ? new MediaStream([
+          ...videoStream.getVideoTracks(),
+          ...audioStreamDest.stream.getAudioTracks(),
+        ])
+      : videoStream;
 
-    const hasAudio = Boolean(audioStreamDest && decodedVoiceBuffer);
-    const mimeCandidates = hasAudio
+    const hasAudio = Boolean(decodedVoiceBuffer);
+    const mimeCandidates = hasAudioTrack
       ? [
           'video/webm;codecs=vp9,opus',
           'video/webm;codecs=vp8,opus',
@@ -1002,13 +1243,24 @@ export default function VideoMockupStudio({
 
     // Timing calculations
     let floorPlanMs = floorPlanImg ? 4200 : 0;
-    let sideBySideMs = showBeforeAfter && preparedRooms.length > 0 ? 4600 : 0;
+    const freezeRevealMs = 4400;
+    const rawVideoTotalMs =
+      rawVideoEl && rawVideoDurationSec > 0
+        ? rawVideoDurationSec * 1000 + loadedRawStops.length * freezeRevealMs
+        : 0;
+    let sideBySideMs =
+      showBeforeAfter && preparedRooms.length > 0
+        ? revealStyle === 'multi-style-flip'
+          ? 6400
+          : 4800
+        : 0;
     let showcaseMs =
       showRoomShowcase && preparedRooms.length > 0 ? speedConfig.msPerRoomShowcase : 0;
     let facilityEachMs = loadedFacilities.length > 0 ? 3800 : 0;
 
     const baseTotalMs =
       floorPlanMs +
+      rawVideoTotalMs +
       (sideBySideMs + showcaseMs) * preparedRooms.length +
       loadedFacilities.length * facilityEachMs;
 
@@ -1035,6 +1287,7 @@ export default function VideoMockupStudio({
     const grandTotalMs = Math.max(
       1000,
       floorPlanMs +
+        rawVideoTotalMs +
         perRoomTotalMs * preparedRooms.length +
         loadedFacilities.length * facilityEachMs
     );
@@ -1094,6 +1347,17 @@ export default function VideoMockupStudio({
       voiceSourceNode.buffer = decodedVoiceBuffer;
       voiceSourceNode.connect(audioStreamDest);
       voiceSourceNode.start(audioCtx.currentTime + voiceDelaySec);
+    }
+
+    let stopAmbientMusic: (() => void) | null = null;
+    if (audioCtx && audioStreamDest && wantsMusic) {
+      stopAmbientMusic = startAmbientMusicBed(
+        audioCtx,
+        audioStreamDest,
+        musicPreset,
+        grandTotalMs / 1000,
+        Boolean(decodedVoiceBuffer)
+      );
     }
 
     // ── SECTION 1: FLOOR PLAN INTRO SLIDE ──
@@ -1170,15 +1434,162 @@ export default function VideoMockupStudio({
       cumulativeMs += floorPlanMs;
     }
 
-    // ── SECTION 2: EACH SELECTED ROOM (BEFORE & AFTER + REAL 360° OR STAGED GLIDE) ──
+    // ── SECTION 1B: UPLOADED RAW WALKTHROUGH VIDEO + FREEZE-FRAME STAGING REVEALS ──
+    if (rawVideoEl && rawVideoDurationSec > 0) {
+      setRecordingStatus(
+        `${progressPrefix}Playing uploaded walkthrough video${
+          loadedRawStops.length > 0
+            ? ` with ${loadedRawStops.length} Before→After staging reveals...`
+            : '...'
+        }`
+      );
+      rawVideoEl.currentTime = 0;
+      let nextStopIdx = 0;
+      const rawStartWall = performance.now();
+
+      await rawVideoEl.play().catch(() => {});
+
+      await new Promise<void>((resolveRaw) => {
+        let isFreezing = false;
+
+        const runFreezeReveal = async (stop: (typeof loadedRawStops)[number]) => {
+          isFreezing = true;
+          rawVideoEl?.pause();
+          setRecordingStatus(
+            `${progressPrefix}Magic Staging Reveal: ${stop.label} (${stop.styleLabel})...`
+          );
+
+          const fStart = performance.now();
+          await new Promise<void>((resolveFreeze) => {
+            const tickFreeze = () => {
+              const el = performance.now() - fStart;
+              const p = Math.min(1, el / freezeRevealMs);
+              const zoom = 1.01 + p * 0.04;
+
+              setRecordingProgress(
+                Math.min(
+                  99,
+                  Math.round(
+                    ((cumulativeMs + (performance.now() - rawStartWall)) / grandTotalMs) * 100
+                  )
+                )
+              );
+
+              if (revealStyle === 'side-by-side') {
+                drawSideBySideFrame(ctx, {
+                  beforeImg: stop.beforeImg,
+                  afterImg: stop.afterImg,
+                  afterStyleLabel: stop.styleLabel,
+                  aspectRatio,
+                  zoom,
+                  outW,
+                  outH,
+                });
+              } else {
+                // Smooth pause on Before (0..0.14), Golden Curtain Sweep (0.14..0.72), Hold on After (0.72..1.0)
+                const rawWipe =
+                  p < 0.14 ? 0 : p > 0.72 ? 1 : (p - 0.14) / (0.72 - 0.14);
+                const easedWipe = 0.5 - 0.5 * Math.cos(rawWipe * Math.PI);
+                drawCurtainWipeFrame(ctx, {
+                  beforeImg: stop.beforeImg,
+                  afterImg: stop.afterImg,
+                  beforeLabel: 'BEFORE · ORIGINAL VIDEO',
+                  afterLabel: `AFTER · ${stop.styleLabel}`,
+                  wipeProgress: easedWipe,
+                  zoom,
+                  outW,
+                  outH,
+                });
+              }
+
+              drawBrandingOverlay(
+                `MAGIC VIDEO STAGING · ${stop.styleLabel.toUpperCase()}`,
+                `${propertyTitle} — ${stop.label}`
+              );
+              drawForegroundOverlays(performance.now() - recordingWallStart);
+
+              if (p < 1) setTimeout(tickFreeze, 16);
+              else resolveFreeze();
+            };
+            tickFreeze();
+          });
+
+          isFreezing = false;
+          if (rawVideoEl && !rawVideoEl.ended && rawVideoEl.currentTime < rawVideoDurationSec - 0.08) {
+            await rawVideoEl.play().catch(() => {});
+          }
+        };
+
+        const tickRaw = () => {
+          if (!rawVideoEl) {
+            resolveRaw();
+            return;
+          }
+          if (isFreezing) {
+            setTimeout(tickRaw, 24);
+            return;
+          }
+
+          if (
+            nextStopIdx < loadedRawStops.length &&
+            rawVideoEl.currentTime >= loadedRawStops[nextStopIdx].timestampSec
+          ) {
+            const stopToRun = loadedRawStops[nextStopIdx++];
+            runFreezeReveal(stopToRun).then(() => {
+              setTimeout(tickRaw, 16);
+            });
+            return;
+          }
+
+          const elapsedRaw = performance.now() - rawStartWall;
+          setRecordingProgress(
+            Math.min(99, Math.round(((cumulativeMs + elapsedRaw) / grandTotalMs) * 100))
+          );
+
+          ctx.fillStyle = '#090b0f';
+          ctx.fillRect(0, 0, outW, outH);
+          drawCoverMediaInRect(ctx, rawVideoEl, 0, 0, outW, outH, 1.0);
+
+          ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
+          ctx.beginPath();
+          ctx.roundRect(24, 24, 245, 34, 17);
+          ctx.fill();
+          ctx.fillStyle = '#d4af7a';
+          ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+          ctx.fillText('LIVE PROPERTY WALKTHROUGH', 40, 45);
+
+          drawBrandingOverlay('REAL WALKTHROUGH FOOTAGE', propertyTitle);
+          drawForegroundOverlays(performance.now() - recordingWallStart);
+
+          if (rawVideoEl.ended || rawVideoEl.currentTime >= rawVideoDurationSec - 0.05) {
+            rawVideoEl.pause();
+            resolveRaw();
+          } else {
+            setTimeout(tickRaw, 16);
+          }
+        };
+
+        tickRaw();
+      });
+
+      cumulativeMs += rawVideoTotalMs;
+    }
+
+    // ── SECTION 2: EACH SELECTED ROOM (CREATIVE BEFORE→AFTER + REAL 360° OR STAGED GLIDE) ──
     for (let rIdx = 0; rIdx < preparedRooms.length; rIdx++) {
       const roomMeta = preparedRooms[rIdx];
       const assets = roomAssets[rIdx];
 
-      // Phase 2A: Side-by-Side Before & After Staging
+      // Phase 2A: Creative Before & After Reveal (Curtain Wipe / Side-by-Side / Multi-Style Flip)
       if (sideBySideMs > 0) {
+        const revealLabel =
+          revealStyle === 'side-by-side'
+            ? 'Before & After Split'
+            : revealStyle === 'multi-style-flip'
+              ? 'Multi-Style Design Flip'
+              : 'Magic Curtain Wipe';
         setRecordingStatus(
-          `${progressPrefix}${roomMeta.name} (${rIdx + 1}/${preparedRooms.length}) — Before & After Staging...`
+          `${progressPrefix}${roomMeta.name} (${rIdx + 1}/${preparedRooms.length}) — ${revealLabel}...`
         );
         const sbsStart = performance.now();
         await new Promise<void>((resolvePhase1) => {
@@ -1192,67 +1603,71 @@ export default function VideoMockupStudio({
               Math.min(99, Math.round(((cumulativeMs + elapsed) / grandTotalMs) * 100))
             );
 
-            ctx.fillStyle = '#090b0f';
-            ctx.fillRect(0, 0, outW, outH);
+            if (revealStyle === 'side-by-side') {
+              drawSideBySideFrame(ctx, {
+                beforeImg: assets.beforeImg,
+                afterImg: assets.afterImg,
+                afterStyleLabel: roomMeta.styleLabel,
+                aspectRatio,
+                zoom,
+                outW,
+                outH,
+              });
+            } else if (
+              revealStyle === 'multi-style-flip' &&
+              assets.extraStyleImgs.length > 1
+            ) {
+              // Flip sequentially: Original -> Style 1 -> Style 2 -> ...
+              const steps = [
+                { label: 'Original Space', img: assets.beforeImg },
+                ...assets.extraStyleImgs.map((sv) => ({
+                  label: sv.styleLabel,
+                  img: sv.img,
+                })),
+              ];
+              const transitions = steps.length - 1;
+              const segFloat = p * transitions;
+              const segIdx = Math.min(transitions - 1, Math.floor(segFloat));
+              const localP = segFloat - segIdx;
+              const wipeRaw =
+                localP < 0.12 ? 0 : localP > 0.78 ? 1 : (localP - 0.12) / (0.78 - 0.12);
+              const wipeEase = 0.5 - 0.5 * Math.cos(wipeRaw * Math.PI);
 
-            if (aspectRatio === '16:9') {
-              const halfW = Math.floor(outW / 2);
-              drawCoverInRect(assets.beforeImg, 0, 0, halfW - 2, outH, zoom);
-              drawCoverInRect(assets.afterImg, halfW + 2, 0, outW - halfW - 2, outH, zoom);
-
-              ctx.fillStyle = '#d4af7a';
-              ctx.fillRect(halfW - 2, 0, 4, outH);
-
-              ctx.fillStyle = 'rgba(11, 13, 16, 0.82)';
-              ctx.beginPath();
-              ctx.roundRect(24, 24, 184, 34, 17);
-              ctx.fill();
-              ctx.fillStyle = '#f4f2ed';
-              ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
-              ctx.fillText('BEFORE · ORIGINAL', 42, 45);
-
-              ctx.fillStyle = '#d4af7a';
-              ctx.beginPath();
-              ctx.roundRect(halfW + 24, 24, 270, 34, 17);
-              ctx.fill();
-              ctx.fillStyle = '#0b0d10';
-              ctx.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif';
-              const afterBadge = `AFTER · ${roomMeta.styleLabel.toUpperCase()}`.slice(0, 32);
-              ctx.fillText(afterBadge, halfW + 40, 45);
+              drawCurtainWipeFrame(ctx, {
+                beforeImg: steps[segIdx].img,
+                afterImg: steps[segIdx + 1].img,
+                beforeLabel: steps[segIdx].label,
+                afterLabel: `STYLE ${segIdx + 1}/${transitions} · ${steps[segIdx + 1].label}`,
+                wipeProgress: wipeEase,
+                zoom,
+                outW,
+                outH,
+              });
             } else {
-              const halfH = Math.floor(outH / 2);
-              drawCoverInRect(assets.beforeImg, 0, 0, outW, halfH - 2, zoom);
-              drawCoverInRect(assets.afterImg, 0, halfH + 2, outW, outH - halfH - 2, zoom);
-
-              ctx.fillStyle = '#d4af7a';
-              ctx.fillRect(0, halfH - 2, outW, 4);
-
-              ctx.fillStyle = 'rgba(11, 13, 16, 0.82)';
-              ctx.beginPath();
-              ctx.roundRect(24, 24, 184, 34, 17);
-              ctx.fill();
-              ctx.fillStyle = '#f4f2ed';
-              ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
-              ctx.fillText('BEFORE · ORIGINAL', 42, 45);
-
-              ctx.fillStyle = '#d4af7a';
-              ctx.beginPath();
-              ctx.roundRect(24, halfH + 24, 270, 34, 17);
-              ctx.fill();
-              ctx.fillStyle = '#0b0d10';
-              ctx.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif';
-              const afterBadge = `AFTER · ${roomMeta.styleLabel.toUpperCase()}`.slice(0, 32);
-              ctx.fillText(afterBadge, 40, halfH + 45);
+              // Animated Magic Curtain Wipe: Hold Before (0..0.14), Sweep (0.14..0.72), Hold After (0.72..1)
+              const wipeRaw =
+                p < 0.14 ? 0 : p > 0.72 ? 1 : (p - 0.14) / (0.72 - 0.14);
+              const wipeEase = 0.5 - 0.5 * Math.cos(wipeRaw * Math.PI);
+              drawCurtainWipeFrame(ctx, {
+                beforeImg: assets.beforeImg,
+                afterImg: assets.afterImg,
+                beforeLabel: 'BEFORE · ORIGINAL',
+                afterLabel: `AFTER · ${roomMeta.styleLabel}`,
+                wipeProgress: wipeEase,
+                zoom,
+                outW,
+                outH,
+              });
             }
 
             drawBrandingOverlay(
-              `BEFORE & AFTER STAGING · SPACE ${rIdx + 1}/${preparedRooms.length}`,
+              `${revealLabel.toUpperCase()} · SPACE ${rIdx + 1}/${preparedRooms.length}`,
               `${propertyTitle} — ${roomMeta.name}`
             );
 
             let fadeAlpha = 0;
-            if (p < 0.1) fadeAlpha = 1 - p / 0.1;
-            else if (p > 0.88) fadeAlpha = (p - 0.88) / 0.12;
+            if (p < 0.08) fadeAlpha = 1 - p / 0.08;
+            else if (p > 0.92) fadeAlpha = (p - 0.92) / 0.08;
             if (fadeAlpha > 0) {
               ctx.fillStyle = `rgba(9, 11, 15, ${fadeAlpha})`;
               ctx.fillRect(0, 0, outW, outH);
@@ -1412,6 +1827,9 @@ export default function VideoMockupStudio({
     }
 
     setRecordingProgress(100);
+    if (stopAmbientMusic) {
+      stopAmbientMusic();
+    }
     if (voiceSourceNode) {
       try {
         voiceSourceNode.stop();
@@ -1453,6 +1871,7 @@ export default function VideoMockupStudio({
         await recordWalkthroughSequence({
           targetRooms: [roomToRecord],
           showFloorPlan: includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl),
+          showRawVideo: includeRawVideo && Boolean(listing.rawWalkthroughVideoUrl),
           showBeforeAfter: includeBeforeAfter,
           showRoomShowcase: includeRoomShowcase,
           selectedFacilities: includeFacilitiesFinale ? checkedFacilities : [],
@@ -1498,6 +1917,7 @@ export default function VideoMockupStudio({
         await recordWalkthroughSequence({
           targetRooms: checkedTourRooms,
           showFloorPlan: includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl),
+          showRawVideo: includeRawVideo && Boolean(listing.rawWalkthroughVideoUrl),
           showBeforeAfter: includeBeforeAfter,
           showRoomShowcase: includeRoomShowcase,
           selectedFacilities: includeFacilitiesFinale ? checkedFacilities : [],
@@ -1506,6 +1926,7 @@ export default function VideoMockupStudio({
 
       const parts: string[] = [];
       if (includeFloorPlanSlide && listing.floorPlanImageUrl) parts.push('Floor Plan');
+      if (includeRawVideo && listing.rawWalkthroughVideoUrl) parts.push('Raw Video');
       if (checkedTourRooms.length > 0 && (includeBeforeAfter || includeRoomShowcase)) {
         parts.push(`${checkedTourRooms.length} Spaces`);
       }
@@ -1637,6 +2058,7 @@ export default function VideoMockupStudio({
 
   const hasAnySelectedContent =
     (includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl)) ||
+    (includeRawVideo && Boolean(listing.rawWalkthroughVideoUrl)) ||
     ((tourScope === 'all-rooms'
       ? checkedTourRooms.length > 0
       : Boolean(activeRoom.originalImageUrl)) &&
@@ -2054,6 +2476,45 @@ export default function VideoMockupStudio({
               </div>
             )}
           </div>
+
+          {/* Soft Ambient Background Music Bed (Auto-ducks under voiceover) */}
+          <div className="flex items-center gap-1.5 border-t border-white/8 pt-2">
+            <Music className="h-3.5 w-3.5 text-[#d4af7a] shrink-0" />
+            <select
+              value={musicPreset}
+              onChange={(e) => {
+                stopMusicPreview();
+                setMusicPreset(e.target.value as AmbientMusicPreset);
+              }}
+              className="flex-1 rounded-lg border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white focus:border-[#d4af7a] focus:outline-none"
+              title="Optional soft background music (automatically lowers volume while voiceover speaks)"
+            >
+              {AMBIENT_MUSIC_OPTIONS.map((m) => (
+                <option key={m.id} value={m.id}>
+                  Music: {m.label}
+                </option>
+              ))}
+            </select>
+            {musicPreset !== 'none' && (
+              <button
+                type="button"
+                onClick={handleToggleMusicPreview}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/8 px-2 py-1 text-[10px] font-medium text-neutral-200 hover:border-[#d4af7a] hover:text-white shrink-0 transition"
+              >
+                {isPreviewingMusic ? (
+                  <>
+                    <Pause className="h-3 w-3 text-[#d4af7a]" />
+                    Stop
+                  </>
+                ) : (
+                  <>
+                    <Play className="h-3 w-3 text-[#d4af7a]" />
+                    Preview
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* ── TALKING AVATAR PRESENTER (1 FEMALE + 1 MALE DEFAULT OR UPLOAD OWN PHOTO) ── */}
@@ -2190,28 +2651,72 @@ export default function VideoMockupStudio({
           )}
         </div>
 
-        {/* Camera Pace Control */}
-        <div>
-          <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
-            <Gauge className="h-3.5 w-3.5 text-[#d4af7a]" />
-            Walkthrough Pace
-          </label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {SPIN_SPEED_OPTIONS.map((opt) => (
-              <button
-                key={opt.id}
-                type="button"
-                onClick={() => setSpinSpeed(opt.id)}
-                title={opt.desc}
-                className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
-                  spinSpeed === opt.id
-                    ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                    : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
+        {/* Creative Reveal Style + Camera Pace */}
+        <div className="space-y-2">
+          <div>
+            <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 text-[#d4af7a]" />
+              Before → After Creative Reveal Style
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  {
+                    id: 'curtain-wipe',
+                    label: 'Magic Wipe',
+                    desc: 'Full-screen golden curtain sweeping Empty → Staged',
+                  },
+                  {
+                    id: 'side-by-side',
+                    label: 'Side-by-Side',
+                    desc: 'Classic Before & After split-screen view',
+                  },
+                  {
+                    id: 'multi-style-flip',
+                    label: 'Multi-Style Flip',
+                    desc: 'Sweeps across all staged styles for each room',
+                  },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setRevealStyle(opt.id)}
+                  title={opt.desc}
+                  className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
+                    revealStyle === opt.id
+                      ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                      : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
+              <Gauge className="h-3.5 w-3.5 text-[#d4af7a]" />
+              Walkthrough Pace
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {SPIN_SPEED_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSpinSpeed(opt.id)}
+                  title={opt.desc}
+                  className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
+                    spinSpeed === opt.id
+                      ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                      : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -2281,6 +2786,196 @@ export default function VideoMockupStudio({
               {listing.floorPlanImageUrl ? 'Ready' : 'Not uploaded'}
             </span>
           </label>
+
+          {/* Optional Uploaded Raw Walkthrough Video (Freeze-Frame Before → After Staging) */}
+          <div className="rounded-lg border border-white/10 bg-[#141820] p-2 space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-[11px] font-medium text-neutral-200 cursor-pointer">
+                <input
+                  type="checkbox"
+                  disabled={!listing.rawWalkthroughVideoUrl}
+                  checked={Boolean(listing.rawWalkthroughVideoUrl && includeRawVideo)}
+                  onChange={(e) => setIncludeRawVideo(e.target.checked)}
+                  className="accent-[#d4af7a]"
+                />
+                <Film className="h-3.5 w-3.5 text-[#d4af7a]" />
+                <span>Raw Walkthrough Video</span>
+              </label>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => rawVideoFileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1 rounded-md border border-[#d4af7a]/40 bg-[#d4af7a]/15 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a]/25 transition"
+                >
+                  <Upload className="h-2.5 w-2.5" />
+                  {listing.rawWalkthroughVideoUrl ? 'Replace' : 'Upload MP4/MOV'}
+                </button>
+                {listing.rawWalkthroughVideoUrl && (
+                  <button
+                    type="button"
+                    onClick={() => onSetRawWalkthroughVideo(undefined, undefined)}
+                    className="rounded-md p-1 text-neutral-400 hover:text-rose-400"
+                    title="Remove uploaded walkthrough video"
+                  >
+                    <Trash2 className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              <input
+                ref={rawVideoFileInputRef}
+                type="file"
+                accept="video/*,.mp4,.mov,.webm"
+                className="hidden"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) handleUploadRawVideo(f);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+
+            {listing.rawWalkthroughVideoUrl ? (
+              <div className="space-y-2">
+                <video
+                  ref={rawVideoPreviewRef}
+                  src={listing.rawWalkthroughVideoUrl}
+                  controls
+                  playsInline
+                  className="max-h-36 w-full rounded-lg bg-black object-contain"
+                />
+
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={rawStopLabelDraft}
+                    onChange={(e) => setRawStopLabelDraft(e.target.value)}
+                    placeholder="Room name (e.g. Living Hall)"
+                    className="flex-1 min-w-0 rounded-md border border-white/12 bg-[#0b0d10] px-2 py-1 text-[11px] text-white focus:border-[#d4af7a] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCaptureRawVideoStop}
+                    className="inline-flex items-center gap-1 rounded-md bg-[#d4af7a] px-2.5 py-1 text-[10px] font-semibold text-[#0b0d10] hover:bg-[#e5c799] shrink-0 transition"
+                  >
+                    <Camera className="h-3 w-3" />
+                    Capture Room Moment
+                  </button>
+                </div>
+
+                {rawVideoStops.length > 0 ? (
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    {rawVideoStops.map((stop) => {
+                      const resolvedAfter = resolveStopAfterMedia(stop);
+                      return (
+                        <div
+                          key={stop.id}
+                          className="rounded-md border border-white/10 bg-[#0b0d10]/90 p-1.5 space-y-1.5"
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <img
+                              src={stop.rawFrameDataUrl}
+                              alt={stop.label}
+                              className="h-8 w-12 rounded object-cover border border-white/10 shrink-0"
+                            />
+                            <div className="flex-1 min-w-0">
+                              <input
+                                type="text"
+                                value={stop.label}
+                                onChange={(e) =>
+                                  handleUpdateRawStop(stop.id, { label: e.target.value })
+                                }
+                                className="w-full bg-transparent text-[11px] font-semibold text-white focus:outline-none border-b border-transparent focus:border-[#d4af7a]"
+                              />
+                              <div className="text-[9px] text-neutral-400">
+                                At {formatDuration(stop.timestampSec)} ·{' '}
+                                {resolvedAfter ? (
+                                  <span className="text-emerald-300">
+                                    Ready: {resolvedAfter.styleLabel}
+                                  </span>
+                                ) : (
+                                  <span className="text-amber-300">Needs staged After image</span>
+                                )}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteRawStop(stop.id)}
+                              className="p-0.5 text-neutral-400 hover:text-rose-400"
+                              title="Remove stop"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onStageCapturedVideoFrame(
+                                  stop.id,
+                                  stop.label,
+                                  stop.rawFrameDataUrl
+                                )
+                              }
+                              className="inline-flex items-center gap-1 rounded bg-[#d4af7a]/20 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a] hover:text-[#0b0d10] transition"
+                            >
+                              <Sparkles className="h-2.5 w-2.5" />
+                              Stage Frame →
+                            </button>
+
+                            <select
+                              value={stop.linkedRoomId || ''}
+                              onChange={(e) =>
+                                handleUpdateRawStop(stop.id, {
+                                  linkedRoomId: e.target.value || undefined,
+                                  customAfterImageUrl: undefined,
+                                })
+                              }
+                              className="flex-1 min-w-[110px] rounded border border-white/10 bg-[#141820] px-1.5 py-0.5 text-[10px] text-neutral-200 focus:border-[#d4af7a] focus:outline-none"
+                            >
+                              <option value="">Link to staged room...</option>
+                              {allRooms
+                                .filter((r) =>
+                                  r.variants.some((v) => v.stylePresetId !== 'original')
+                                )
+                                .map((r) => (
+                                  <option key={r.id} value={r.id}>
+                                    {r.name}
+                                  </option>
+                                ))}
+                            </select>
+
+                            <label className="rounded border border-white/12 bg-white/5 px-1.5 py-0.5 text-[10px] text-neutral-300 hover:text-white cursor-pointer">
+                              Upload After
+                              <input
+                                type="file"
+                                accept="image/*"
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) handleUploadAfterForStop(stop.id, f);
+                                  e.target.value = '';
+                                }}
+                              />
+                            </label>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-[10px] text-neutral-400">
+                    Scrub to any room angle in your video and click <strong>Capture Room Moment</strong> to freeze &amp; wipe Before → After right inside your real walkthrough!
+                  </p>
+                )}
+              </div>
+            ) : (
+              <p className="text-[10px] text-neutral-400">
+                Optional: Upload a raw phone walkthrough video to freeze on key rooms and sweep Before → After staging reveals.
+              </p>
+            )}
+          </div>
 
           {/* Rooms / Spaces Individual Checklist */}
           <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">

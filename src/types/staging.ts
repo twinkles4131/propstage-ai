@@ -98,6 +98,26 @@ export interface SuggestedScript {
 
 export type NarrationSource = 'none' | 'my-voice' | 'ai-voice';
 
+export type VideoRevealStyle =
+  | 'curtain-wipe'
+  | 'side-by-side'
+  | 'multi-style-flip';
+
+export type AmbientMusicPreset =
+  | 'none'
+  | 'luxury-lounge'
+  | 'warm-acoustic'
+  | 'modern-minimal';
+
+export interface RawVideoStop {
+  id: string;
+  timestampSec: number;
+  label: string;
+  rawFrameDataUrl: string;
+  linkedRoomId?: string;
+  customAfterImageUrl?: string;
+}
+
 export interface CustomVoiceTrack {
   id: string;
   label: string;
@@ -169,6 +189,10 @@ export interface PropertyListing {
   rooms: RoomPhoto[];
   facilities: FacilityPhoto[];
   combinedVideos?: VideoMockup[];
+  /** Optional raw phone walkthrough video uploaded by the agent for freeze-frame Before→After staging reveals */
+  rawWalkthroughVideoUrl?: string;
+  rawWalkthroughVideoName?: string;
+  rawVideoStops?: RawVideoStop[];
 }
 
 export type ActiveStudioTab = 'staging' | 'view3d' | 'video';
