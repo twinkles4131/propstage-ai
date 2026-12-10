@@ -2,24 +2,109 @@ import { AvatarFrameStyle, AvatarOption, AvatarPosition, PropertySector } from '
 
 export const DEFAULT_AVATARS: AvatarOption[] = [
   {
-    id: 'avatar-chloe',
-    name: 'Chloe Tan',
-    role: 'Luxury Condo Specialist',
-    imageUrl: '/avatars/agent-female-luxury.jpg',
+    id: 'avatar-female-default',
+    name: 'Female Agent',
+    role: 'Default Female Presenter',
+    imageUrl: '/avatars/default-female-headshot.webp',
+    fullBodyImageUrl: '/avatars/default-female-fullbody.webp',
   },
   {
-    id: 'avatar-marcus',
-    name: 'Marcus Lim',
-    role: 'Property Director',
-    imageUrl: '/avatars/agent-male-director.jpg',
-  },
-  {
-    id: 'avatar-hannah',
-    name: 'Hannah Ong',
-    role: 'Residential Advisor',
-    imageUrl: '/avatars/agent-female-advisor.jpg',
+    id: 'avatar-male-default',
+    name: 'Male Agent',
+    role: 'Default Male Presenter',
+    imageUrl: '/avatars/default-male-headshot.webp',
+    fullBodyImageUrl: '/avatars/default-male-fullbody.webp',
   },
 ];
+
+/**
+ * Removes only the exterior border-connected white background of a full-body studio cutout
+ * so white shirts/collars inside the silhouette remain 100% intact.
+ */
+export function prepareStandingCutoutCanvas(img: HTMLImageElement): HTMLCanvasElement {
+  const maxH = 720;
+  const scale = Math.min(1, maxH / Math.max(1, img.height));
+  const w = Math.max(1, Math.round(img.width * scale));
+  const h = Math.max(1, Math.round(img.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return canvas;
+
+  ctx.drawImage(img, 0, 0, w, h);
+  const imgData = ctx.getImageData(0, 0, w, h);
+  const data = imgData.data;
+
+  // Check if corners are near-white studio background
+  const isNearWhite = (idx: number) =>
+    data[idx] > 236 && data[idx + 1] > 236 && data[idx + 2] > 236;
+
+  if (!isNearWhite(0) && !isNearWhite((w - 1) * 4)) {
+    return canvas;
+  }
+
+  const visited = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let head = 0;
+  let tail = 0;
+
+  const enqueueIfWhite = (x: number, y: number) => {
+    const pos = y * w + x;
+    if (visited[pos]) return;
+    const p4 = pos * 4;
+    if (data[p4] > 228 && data[p4 + 1] > 228 && data[p4 + 2] > 228) {
+      visited[pos] = 1;
+      queue[tail++] = pos;
+    }
+  };
+
+  for (let x = 0; x < w; x++) {
+    enqueueIfWhite(x, 0);
+    enqueueIfWhite(x, h - 1);
+  }
+  for (let y = 0; y < h; y++) {
+    enqueueIfWhite(0, y);
+    enqueueIfWhite(w - 1, y);
+  }
+
+  while (head < tail) {
+    const pos = queue[head++];
+    const x = pos % w;
+    const y = (pos - x) / w;
+    const p4 = pos * 4;
+    data[p4 + 3] = 0;
+
+    if (x > 0) enqueueIfWhite(x - 1, y);
+    if (x < w - 1) enqueueIfWhite(x + 1, y);
+    if (y > 0) enqueueIfWhite(x, y - 1);
+    if (y < h - 1) enqueueIfWhite(x, y + 1);
+  }
+
+  // Soft 1px feathering on boundary pixels touching transparent background
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const pos = y * w + x;
+      if (visited[pos]) continue;
+      if (
+        visited[pos - 1] ||
+        visited[pos + 1] ||
+        visited[pos - w] ||
+        visited[pos + w]
+      ) {
+        const p4 = pos * 4;
+        const lum = (data[p4] + data[p4 + 1] + data[p4 + 2]) / 3;
+        if (lum > 200) {
+          data[p4 + 3] = Math.round(data[p4 + 3] * 0.45);
+        }
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
+}
 
 /**
  * Extracts a smooth 0..1 per-frame speech energy envelope from a decoded AudioBuffer.
@@ -47,7 +132,6 @@ export function extractSpeechEnvelope(audioBuffer: AudioBuffer, fps = 60): Float
     if (rms > peakRms) peakRms = rms;
   }
 
-  // Normalize and apply smooth attack/release envelope so avatar motion feels natural & organic
   const smoothed = new Float32Array(totalFrames);
   let prev = 0;
   for (let f = 0; f < totalFrames; f++) {
@@ -63,12 +147,12 @@ export function extractSpeechEnvelope(audioBuffer: AudioBuffer, fps = 60): Float
 
 /**
  * Draws a broadcast-grade Talking Presenter Picture-in-Picture overlay synced to speech amplitude.
- * Uses subtle organic head-nod, breathing zoom, reactive gold audio halo, and live 5-bar voice equalizer.
+ * Supports Studio Circle, Presenter Card, and Standing Full-Body Cutout modes.
  */
 export function drawTalkingAvatarOverlay(
   ctx: CanvasRenderingContext2D,
   opts: {
-    avatarImg: HTMLImageElement;
+    avatarSource: HTMLImageElement | HTMLCanvasElement;
     presenterLabel: string;
     voiceTag?: string;
     frameStyle: AvatarFrameStyle;
@@ -80,7 +164,7 @@ export function drawTalkingAvatarOverlay(
   }
 ) {
   const {
-    avatarImg,
+    avatarSource,
     presenterLabel,
     voiceTag,
     frameStyle,
@@ -92,9 +176,79 @@ export function drawTalkingAvatarOverlay(
   } = opts;
 
   const isPortrait = outH > outW;
-  const size = frameStyle === 'circle'
-    ? (isPortrait ? 176 : 196)
-    : (isPortrait ? 182 : 206);
+  const isSpeaking = speechLevel > 0.06;
+
+  // ── STANDING FULL-BODY PRESENTER MODE ──
+  if (frameStyle === 'standing') {
+    const targetH = isPortrait ? 390 : 340;
+    const ratio = avatarSource.width / Math.max(1, avatarSource.height);
+    const targetW = Math.round(targetH * ratio);
+    const marginX = isPortrait ? 18 : 28;
+    const x = position === 'bottom-right' ? outW - targetW - marginX : marginX;
+    const y = outH - targetH - 36;
+    const cx = x + targetW / 2;
+    const baseY = y + targetH;
+
+    const breathScale = 1.0 + Math.sin(timeSec * 1.9) * 0.006 + speechLevel * 0.018;
+    const swayAngle = Math.sin(timeSec * 3.4) * (0.005 + speechLevel * 0.014);
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 6;
+    ctx.translate(cx, baseY);
+    ctx.rotate(swayAngle);
+    ctx.scale(breathScale, breathScale);
+    ctx.drawImage(avatarSource, -targetW / 2, -targetH, targetW, targetH);
+    ctx.restore();
+
+    // Name + live equalizer pill at feet
+    const displayName = (presenterLabel || 'Property Advisor').trim().slice(0, 24);
+    const subTag = voiceTag ? voiceTag.trim().slice(0, 20) : '';
+    const pillText = subTag && subTag !== displayName ? `${displayName} · ${subTag}` : displayName;
+
+    ctx.save();
+    ctx.font = '600 11px -apple-system, BlinkMacSystemFont, sans-serif';
+    const textW = ctx.measureText(pillText).width;
+    const pillW = Math.min(240, Math.max(120, textW + 46));
+    const pillH = 26;
+    const pillX = Math.max(16, Math.min(outW - pillW - 16, cx - pillW / 2));
+    const pillY = outH - 34;
+
+    ctx.fillStyle = 'rgba(11, 13, 18, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(pillX, pillY, pillW, pillH, 13);
+    ctx.fill();
+    ctx.strokeStyle = isSpeaking ? '#e5c799' : 'rgba(212, 175, 122, 0.45)';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    // Mini 3-bar equalizer inside pill
+    for (let b = 0; b < 3; b++) {
+      const hBar = isSpeaking
+        ? Math.max(3, Math.min(13, 3 + speechLevel * 12 * (0.55 + 0.45 * Math.sin(timeSec * 14 + b * 1.4))))
+        : 3;
+      ctx.fillStyle = isSpeaking ? '#34d399' : '#d4af7a';
+      ctx.fillRect(pillX + 12 + b * 5, pillY + pillH / 2 - hBar / 2, 3, hBar);
+    }
+
+    ctx.fillStyle = '#f5f3ee';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(pillText, pillX + 32, pillY + pillH / 2 + 0.5, pillW - 40);
+    ctx.textBaseline = 'alphabetic';
+    ctx.restore();
+    return;
+  }
+
+  // ── CIRCLE BUBBLE / ROUNDED PRESENTER CARD MODE ──
+  const size =
+    frameStyle === 'circle'
+      ? isPortrait
+        ? 176
+        : 196
+      : isPortrait
+        ? 182
+        : 206;
   const cardH = frameStyle === 'circle' ? size : Math.round(size * 1.18);
 
   const marginX = isPortrait ? 24 : 34;
@@ -104,8 +258,6 @@ export function drawTalkingAvatarOverlay(
   const y = outH - cardH - marginBottom;
   const cx = x + size / 2;
   const cy = y + cardH / 2;
-
-  const isSpeaking = speechLevel > 0.06;
 
   ctx.save();
 
@@ -147,7 +299,7 @@ export function drawTalkingAvatarOverlay(
   ctx.fill();
   ctx.restore();
 
-  // 3. Clipped portrait with natural speaking micro-motion (breathing + subtle head tilt & cadence scale)
+  // 3. Clipped portrait with natural speaking micro-motion
   ctx.save();
   ctx.beginPath();
   if (frameStyle === 'circle') {
@@ -160,12 +312,10 @@ export function drawTalkingAvatarOverlay(
   const breathScale = 1.03 + Math.sin(timeSec * 1.9) * 0.008;
   const talkScale = speechLevel * 0.036;
   const totalScale = breathScale + talkScale;
-  const talkTilt =
-    Math.sin(timeSec * 4.2) * (0.006 + speechLevel * 0.022);
-  const talkBobY =
-    Math.sin(timeSec * 2.4) * 1.5 - speechLevel * 3.5;
+  const talkTilt = Math.sin(timeSec * 4.2) * (0.006 + speechLevel * 0.022);
+  const talkBobY = Math.sin(timeSec * 2.4) * 1.5 - speechLevel * 3.5;
 
-  const imgRatio = avatarImg.width / avatarImg.height;
+  const imgRatio = avatarSource.width / Math.max(1, avatarSource.height);
   const boxRatio = size / cardH;
   let drawW = size;
   let drawH = cardH;
@@ -179,9 +329,8 @@ export function drawTalkingAvatarOverlay(
 
   ctx.translate(cx, cy + talkBobY);
   ctx.rotate(talkTilt);
-  ctx.drawImage(avatarImg, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.drawImage(avatarSource, -drawW / 2, -drawH / 2, drawW, drawH);
 
-  // Subtle lower vignette inside portrait for equalizer legibility
   const innerGrad = ctx.createLinearGradient(0, cardH * 0.12, 0, cardH / 2);
   innerGrad.addColorStop(0, 'rgba(0,0,0,0)');
   innerGrad.addColorStop(1, 'rgba(8,10,16,0.72)');
@@ -243,7 +392,6 @@ export function drawTalkingAvatarOverlay(
   ctx.lineWidth = 1;
   ctx.stroke();
 
-  // Live green/gold speaking dot
   ctx.fillStyle = isSpeaking ? '#34d399' : '#d4af7a';
   ctx.beginPath();
   ctx.arc(pillX + 12, pillY + pillH / 2, 3.5, 0, Math.PI * 2);
@@ -265,7 +413,7 @@ export function drawSubtitleCaption(
   ctx: CanvasRenderingContext2D,
   opts: {
     script: string;
-    progress: number; // 0..1 across full video
+    progress: number;
     outW: number;
     outH: number;
     avatarActive: boolean;
@@ -276,7 +424,6 @@ export function drawSubtitleCaption(
   const clean = script.replace(/\s+/g, ' ').trim();
   if (!clean) return;
 
-  // Split into digestible ~10-12 word caption chunks
   const words = clean.split(' ');
   const chunkSize = outW >= 1000 ? 12 : 8;
   const chunks: string[] = [];

@@ -107,7 +107,7 @@ export interface CustomVoiceTrack {
   createdAt: string;
 }
 
-export type AvatarFrameStyle = 'circle' | 'card';
+export type AvatarFrameStyle = 'circle' | 'card' | 'standing';
 export type AvatarPosition = 'bottom-right' | 'bottom-left';
 
 export interface AvatarOption {
@@ -115,6 +115,7 @@ export interface AvatarOption {
   name: string;
   role: string;
   imageUrl: string;
+  fullBodyImageUrl?: string;
   isCustom?: boolean;
 }
 

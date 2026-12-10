@@ -44,6 +44,7 @@ import {
   drawSubtitleCaption,
   drawTalkingAvatarOverlay,
   extractSpeechEnvelope,
+  prepareStandingCutoutCanvas,
 } from '@/lib/talking-avatar';
 import {
   AvatarFrameStyle,
@@ -228,7 +229,7 @@ export default function VideoMockupStudio({
   apiKey,
   onOpenApiKeyModal,
 }: VideoMockupStudioProps) {
-  const [tourScope, setTourScope] = useState<'single-room' | 'all-rooms'>('all-rooms');
+  const [tourScope, setTourScope] = useState<'single-room' | 'all-rooms'>('single-room');
   const [spinSpeed, setSpinSpeed] = useState<SpinSpeedPreset>('calm-3d');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
 
@@ -792,10 +793,20 @@ export default function VideoMockupStudio({
       ? await loadImage(listing.floorPlanImageUrl).catch(() => null)
       : null;
 
-    const avatarImg =
-      enableAvatar && selectedAvatar?.imageUrl
-        ? await loadImage(selectedAvatar.imageUrl).catch(() => null)
-        : null;
+    let avatarSource: HTMLImageElement | HTMLCanvasElement | null = null;
+    if (enableAvatar && selectedAvatar) {
+      const wantedSrc =
+        avatarFrameStyle === 'standing' && selectedAvatar.fullBodyImageUrl
+          ? selectedAvatar.fullBodyImageUrl
+          : selectedAvatar.imageUrl;
+      const loadedAv = await loadImage(wantedSrc).catch(() => null);
+      if (loadedAv) {
+        avatarSource =
+          avatarFrameStyle === 'standing'
+            ? prepareStandingCutoutCanvas(loadedAv)
+            : loadedAv;
+      }
+    }
 
     const roomAssets: Array<{
       beforeImg: HTMLImageElement;
@@ -978,7 +989,7 @@ export default function VideoMockupStudio({
       ctx.fillRect(0, outH - 130, outW, 130);
 
       const textLeft =
-        avatarImg && avatarPosition === 'bottom-left' ? 248 : 32;
+        avatarSource && avatarPosition === 'bottom-left' ? 248 : 32;
 
       ctx.fillStyle = '#d4af7a';
       ctx.font = '600 13px -apple-system, BlinkMacSystemFont, sans-serif';
@@ -1038,12 +1049,12 @@ export default function VideoMockupStudio({
           progress: globalProgress,
           outW,
           outH,
-          avatarActive: Boolean(avatarImg),
+          avatarActive: Boolean(avatarSource),
           avatarPosition,
         });
       }
 
-      if (avatarImg) {
+      if (avatarSource) {
         let speechLevel = 0;
         if (speechEnvelope) {
           const audioTimeSec = globalSec - voiceDelaySec;
@@ -1060,7 +1071,7 @@ export default function VideoMockupStudio({
         }
 
         drawTalkingAvatarOverlay(ctx, {
-          avatarImg,
+          avatarSource,
           presenterLabel: avatarPresenterLabel || selectedAvatar?.name || 'Property Advisor',
           voiceTag: activeVoiceLabel,
           frameStyle: avatarFrameStyle,
@@ -1422,7 +1433,7 @@ export default function VideoMockupStudio({
     return {
       videoBlobUrl,
       hasNarration: hasAudio,
-      hasAvatar: Boolean(avatarImg),
+      hasAvatar: Boolean(avatarSource),
       voiceLabel: activeVoiceLabel,
     };
   };
@@ -1641,17 +1652,27 @@ export default function VideoMockupStudio({
             <Clapperboard className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-white">
-              Video, Voice &amp; Talking Avatar Studio
-            </h3>
+            <h3 className="text-sm font-semibold text-white">Walkthrough &amp; AI Voiceover Studio</h3>
             <p className="text-[11px] text-neutral-400">
-              Pick items to show · Add your own voice or AI · Optional talking avatar
+              Floor Plan → Before/After + Real Staged Glide (or Original 360°) → Facilities
             </p>
           </div>
         </div>
 
         {/* Walkthrough Tour Scope */}
         <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setTourScope('single-room')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 px-3 text-xs font-semibold transition ${
+              tourScope === 'single-room'
+                ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Current Room Tour
+          </button>
           <button
             type="button"
             onClick={() => setTourScope('all-rooms')}
@@ -1664,249 +1685,14 @@ export default function VideoMockupStudio({
             <Building2 className="h-3.5 w-3.5" />
             All Rooms Tour
           </button>
-          <button
-            type="button"
-            onClick={() => setTourScope('single-room')}
-            className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 px-3 text-xs font-semibold transition ${
-              tourScope === 'single-room'
-                ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Compass className="h-3.5 w-3.5" />
-            Current Room Only
-          </button>
         </div>
 
-        {/* ── 1. SELECT VIDEO ITEMS & SEQUENCE ── */}
-        <div className="rounded-xl border border-white/10 bg-[#0b0d10]/85 p-3 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-              <MapPin className="h-3.5 w-3.5 text-[#d4af7a]" />
-              Select Items to Include in Video
-            </span>
-            {tourScope === 'all-rooms' && (
-              <button
-                type="button"
-                onClick={onAutoSortRoomsForTour}
-                className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-0.5 text-[10px] font-medium text-neutral-200 hover:bg-[#d4af7a]/20 hover:text-[#eed4aa] transition"
-              >
-                <ArrowUpDown className="h-3 w-3" />
-                Auto-Order
-              </button>
-            )}
-          </div>
-
-          {/* Per-Room Display Mode Checkboxes */}
-          <div className="grid grid-cols-2 gap-1.5">
-            <label className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#141820] px-2.5 py-1.5 text-[11px] text-neutral-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeBeforeAfter}
-                onChange={(e) => setIncludeBeforeAfter(e.target.checked)}
-                className="accent-[#d4af7a]"
-              />
-              <span>Before &amp; After Split</span>
-            </label>
-            <label className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#141820] px-2.5 py-1.5 text-[11px] text-neutral-200 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeRoomShowcase}
-                onChange={(e) => setIncludeRoomShowcase(e.target.checked)}
-                className="accent-[#d4af7a]"
-              />
-              <span>360° / Staged Glide</span>
-            </label>
-          </div>
-
-          {/* Floor Plan Toggle */}
-          <label
-            className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] ${
-              listing.floorPlanImageUrl
-                ? 'border-[#d4af7a]/30 bg-[#141820] text-neutral-200 cursor-pointer'
-                : 'border-white/5 bg-[#11141b]/50 text-neutral-500'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                disabled={!listing.floorPlanImageUrl}
-                checked={Boolean(listing.floorPlanImageUrl && includeFloorPlanSlide)}
-                onChange={(e) => setIncludeFloorPlanSlide(e.target.checked)}
-                className="accent-[#d4af7a]"
-              />
-              <FileSpreadsheet className="h-3.5 w-3.5 text-[#d4af7a]" />
-              <span>Floor Plan Intro</span>
-            </span>
-            <span className="text-[10px] text-neutral-400">
-              {listing.floorPlanImageUrl ? 'Uploaded' : 'Upload in left sidebar'}
-            </span>
-          </label>
-
-          {/* Rooms / Spaces Individual Checklist */}
-          <div className="space-y-1">
-            <div className="text-[10px] font-medium text-neutral-400 px-0.5">
-              {tourScope === 'all-rooms'
-                ? `Rooms & Spaces (${checkedTourRooms.length}/${roomsWithPhotos.length} selected)`
-                : `Active Space (${activeRoom.name})`}
-            </div>
-            <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
-              {allRooms.map((room, idx) => {
-                const hasPhoto = Boolean(room.originalImageUrl);
-                const media = getRoomActiveMedia(room);
-                const included = hasPhoto && room.includeInTour !== false;
-
-                return (
-                  <div
-                    key={room.id}
-                    className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 transition ${
-                      !hasPhoto
-                        ? 'border-dashed border-white/8 opacity-50'
-                        : room.id === activeRoom.id && tourScope === 'single-room'
-                          ? 'border-[#d4af7a]/50 bg-[#1a1f2b]'
-                          : 'border-white/6 bg-[#141820]/80'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      {tourScope === 'all-rooms' && (
-                        <input
-                          type="checkbox"
-                          disabled={!hasPhoto}
-                          checked={included}
-                          onChange={(e) => onToggleRoomInTour(room.id, e.target.checked)}
-                          className="accent-[#d4af7a] shrink-0"
-                        />
-                      )}
-                      <div
-                        onClick={() => {
-                          if (hasPhoto) onSelectRoom(room.id);
-                        }}
-                        className="min-w-0 cursor-pointer"
-                      >
-                        <div className="text-[11px] font-medium text-neutral-200 truncate">
-                          {room.name}
-                        </div>
-                        <div className="text-[10px] text-neutral-400 truncate">
-                          {!hasPhoto
-                            ? 'No photo uploaded'
-                            : media.original360Url
-                              ? 'Has Real 360° Photo'
-                              : media.isStaged
-                                ? `Staged: ${media.styleLabel}`
-                                : 'Original Photo'}
-                        </div>
-                      </div>
-                    </div>
-
-                    {hasPhoto && (
-                      <div className="flex items-center gap-1 shrink-0">
-                        {media.original360Url && (
-                          <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
-                            <CheckCircle2 className="h-2.5 w-2.5" />
-                            360°
-                          </span>
-                        )}
-                        {tourScope === 'all-rooms' ? (
-                          <>
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => onReorderRoom(room.id, 'up')}
-                              className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                            >
-                              <ArrowUp className="h-3 w-3" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === allRooms.length - 1}
-                              onClick={() => onReorderRoom(room.id, 'down')}
-                              className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                            >
-                              <ArrowDown className="h-3 w-3" />
-                            </button>
-                          </>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleRecordCurrentRoom(room)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#d4af7a]/20 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a] hover:text-[#0b0d10]"
-                          >
-                            <Play className="h-2.5 w-2.5" />
-                            Record
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Facilities Master + Individual Selection */}
-          <div
-            className={`rounded-lg border p-2 space-y-1.5 ${
-              facilities.length > 0
-                ? 'border-[#d4af7a]/30 bg-[#141820]'
-                : 'border-white/5 bg-[#11141b]/50'
-            }`}
-          >
-            <label
-              className={`flex items-center justify-between text-[11px] ${
-                facilities.length > 0 ? 'text-neutral-200 cursor-pointer' : 'text-neutral-500'
-              }`}
-            >
-              <span className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  disabled={facilities.length === 0}
-                  checked={facilities.length > 0 && includeFacilitiesFinale}
-                  onChange={(e) => setIncludeFacilitiesFinale(e.target.checked)}
-                  className="accent-[#d4af7a]"
-                />
-                <Trees className="h-3.5 w-3.5 text-[#d4af7a]" />
-                <span>Facilities &amp; Exterior</span>
-              </span>
-              <span className="text-[10px] text-neutral-400">
-                {facilities.length > 0
-                  ? `${checkedFacilities.length}/${facilities.length} selected`
-                  : 'Upload in left sidebar'}
-              </span>
-            </label>
-
-            {facilities.length > 0 && includeFacilitiesFinale && (
-              <div className="space-y-1 pl-5 max-h-24 overflow-y-auto">
-                {facilities.map((fac) => (
-                  <label
-                    key={fac.id}
-                    className="flex items-center gap-2 text-[11px] text-neutral-300 cursor-pointer hover:text-white"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={fac.includeInTour !== false}
-                      onChange={(e) => onToggleFacilityInTour(fac.id, e.target.checked)}
-                      className="accent-[#d4af7a]"
-                    />
-                    <img
-                      src={fac.imageUrl}
-                      alt={fac.name}
-                      className="h-5 w-7 rounded object-cover border border-white/10 shrink-0"
-                    />
-                    <span className="truncate">{fac.name}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* ── 2. VOICE & NARRATIVE STUDIO (MY VOICE + LABEL OR AI VOICE) ── */}
+        {/* ── VOICE & NARRATIVE STUDIO (MY VOICE + LABEL OR AI VOICE) ── */}
         <div className="rounded-xl border border-[#d4af7a]/30 bg-[#161a24] p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
               <Mic className="h-3.5 w-3.5 text-[#d4af7a]" />
-              Voice &amp; Narrative
+              Voiceover Narration
             </span>
 
             {/* Voice Mode Tabs */}
@@ -2007,7 +1793,6 @@ export default function VideoMockupStudio({
                 />
               </div>
 
-              {/* Live Mic Level Meter while recording */}
               {isMicRecording && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between text-[10px] text-rose-300">
@@ -2023,7 +1808,6 @@ export default function VideoMockupStudio({
                 </div>
               )}
 
-              {/* Saved Labeled Custom Voices */}
               {customVoices.length > 0 ? (
                 <div className="space-y-1.5 pt-1">
                   <div className="text-[10px] font-medium text-neutral-400">
@@ -2201,7 +1985,7 @@ export default function VideoMockupStudio({
               type="text"
               value={listing.address}
               onChange={(e) => onChangeAddress(e.target.value)}
-              placeholder="Property Address (used for script draft & AI suggestions)"
+              placeholder="Property Address (e.g. 18 Marina Blvd / Tampines St 61)"
               className="w-full rounded-lg border border-white/10 bg-[#0b0d10] px-2.5 py-1.5 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
             />
 
@@ -2231,7 +2015,7 @@ export default function VideoMockupStudio({
               rows={3}
               value={narrationScript}
               onChange={(e) => setNarrationScript(e.target.value)}
-              placeholder="Type your own narrative script, click 'Auto-Draft Free' for an instant script, or 'AI Suggest'..."
+              placeholder="Type your own narrative script, click 'Auto-Draft Free', or 'AI Suggest'..."
               className={`w-full resize-none rounded-lg border p-2 text-xs text-white placeholder:text-neutral-500 focus:outline-none leading-relaxed ${
                 isMicRecording
                   ? 'border-rose-400/70 bg-rose-950/20'
@@ -2272,7 +2056,7 @@ export default function VideoMockupStudio({
           </div>
         </div>
 
-        {/* ── 3. TALKING AVATAR PRESENTER (WITH OR WITHOUT AVATAR) ── */}
+        {/* ── TALKING AVATAR PRESENTER (1 FEMALE + 1 MALE DEFAULT OR UPLOAD OWN PHOTO) ── */}
         <div className="rounded-xl border border-white/10 bg-[#161a24] p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <label className="flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
@@ -2292,10 +2076,14 @@ export default function VideoMockupStudio({
 
           {enableAvatar && (
             <div className="space-y-2.5">
-              {/* Avatar Picker Grid (Default Studio Agents + Upload Own Photo) */}
-              <div className="grid grid-cols-4 gap-1.5">
+              {/* Avatar Picker Grid: Default Female, Default Male + Upload My Photo */}
+              <div className="grid grid-cols-3 gap-2">
                 {avatarOptions.map((av) => {
                   const active = selectedAvatar?.id === av.id;
+                  const thumbSrc =
+                    avatarFrameStyle === 'standing' && av.fullBodyImageUrl
+                      ? av.fullBodyImageUrl
+                      : av.imageUrl;
                   return (
                     <button
                       key={av.id}
@@ -2311,12 +2099,16 @@ export default function VideoMockupStudio({
                       }`}
                     >
                       <img
-                        src={av.imageUrl}
+                        src={thumbSrc}
                         alt={av.name}
-                        className="h-11 w-11 rounded-full object-cover border border-white/15"
+                        className={`h-12 w-12 object-cover border border-white/15 ${
+                          avatarFrameStyle === 'standing'
+                            ? 'rounded-lg bg-white object-top'
+                            : 'rounded-full'
+                        }`}
                       />
-                      <span className="text-[9px] font-medium text-neutral-200 truncate w-full text-center">
-                        {av.name.split(' ')[0]}
+                      <span className="text-[10px] font-medium text-neutral-200 truncate w-full text-center">
+                        {av.name}
                       </span>
                     </button>
                   );
@@ -2327,10 +2119,10 @@ export default function VideoMockupStudio({
                   onClick={() => avatarFileInputRef.current?.click()}
                   className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#d4af7a]/50 bg-[#0b0d10] p-1.5 text-[#eed4aa] hover:bg-[#d4af7a]/10 transition"
                 >
-                  <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#d4af7a]/15">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-full bg-[#d4af7a]/15">
                     <Upload className="h-4 w-4 text-[#d4af7a]" />
                   </div>
-                  <span className="text-[9px] font-semibold">My Photo</span>
+                  <span className="text-[10px] font-semibold">Upload Photo</span>
                 </button>
                 <input
                   ref={avatarFileInputRef}
@@ -2363,7 +2155,7 @@ export default function VideoMockupStudio({
                 <div className="grid grid-cols-2 gap-1.5">
                   <div>
                     <label className="block text-[10px] font-medium text-neutral-400 mb-1">
-                      Frame
+                      Style
                     </label>
                     <select
                       value={avatarFrameStyle}
@@ -2374,6 +2166,7 @@ export default function VideoMockupStudio({
                     >
                       <option value="circle">Circle</option>
                       <option value="card">Card</option>
+                      <option value="standing">Full Body</option>
                     </select>
                   </div>
                   <div>
@@ -2397,81 +2190,298 @@ export default function VideoMockupStudio({
           )}
         </div>
 
-        {/* Camera Pace & Format Controls */}
-        <div className="space-y-2">
-          <div>
-            <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
-              <Gauge className="h-3.5 w-3.5 text-[#d4af7a]" />
-              Walkthrough Pace
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {SPIN_SPEED_OPTIONS.map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setSpinSpeed(opt.id)}
-                  title={opt.desc}
-                  className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
-                    spinSpeed === opt.id
-                      ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                      : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+        {/* Camera Pace Control */}
+        <div>
+          <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
+            <Gauge className="h-3.5 w-3.5 text-[#d4af7a]" />
+            Walkthrough Pace
+          </label>
+          <div className="grid grid-cols-3 gap-1.5">
+            {SPIN_SPEED_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setSpinSpeed(opt.id)}
+                title={opt.desc}
+                className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
+                  spinSpeed === opt.id
+                    ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                    : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* COMPILATION SEQUENCE BUILDER (SELECT ITEMS TO SHOW IN VIDEO) */}
+        <div className="rounded-xl border border-white/8 bg-[#0b0d10]/80 p-3 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <MapPin className="h-3.5 w-3.5 text-[#d4af7a]" />
+              {tourScope === 'all-rooms'
+                ? `Compilation Sequence (${checkedTourRooms.length}/${roomsWithPhotos.length} spaces)`
+                : `Select Video Items (${activeRoom.name})`}
+            </span>
+            {tourScope === 'all-rooms' && (
+              <button
+                type="button"
+                onClick={onAutoSortRoomsForTour}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-0.5 text-[10px] font-medium text-neutral-200 hover:bg-[#d4af7a]/20 hover:text-[#eed4aa] transition"
+              >
+                <ArrowUpDown className="h-3 w-3" />
+                Auto-Order
+              </button>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setAspectRatio('16:9')}
-                className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
-                  aspectRatio === '16:9'
-                    ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                    : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-                }`}
-              >
-                <Monitor className="h-3 w-3" />
-                16:9
-              </button>
-              <button
-                type="button"
-                onClick={() => setAspectRatio('9:16')}
-                className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
-                  aspectRatio === '9:16'
-                    ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                    : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-                }`}
-              >
-                <Smartphone className="h-3 w-3" />
-                9:16 Reels
-              </button>
-            </div>
+          {/* Per-Room Display Mode Checkboxes */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <label className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#141820] px-2.5 py-1.5 text-[11px] text-neutral-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeBeforeAfter}
+                onChange={(e) => setIncludeBeforeAfter(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <span>Before &amp; After Split</span>
+            </label>
+            <label className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#141820] px-2.5 py-1.5 text-[11px] text-neutral-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeRoomShowcase}
+                onChange={(e) => setIncludeRoomShowcase(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <span>360° / Staged Glide</span>
+            </label>
+          </div>
 
-            <div className="flex items-center gap-3">
-              <label className="flex items-center gap-1 text-[11px] text-neutral-300 cursor-pointer">
+          {/* Floor Plan Intro Toggle */}
+          <label
+            className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] ${
+              listing.floorPlanImageUrl
+                ? 'border-[#d4af7a]/30 bg-[#141820] text-neutral-200 cursor-pointer'
+                : 'border-white/5 bg-[#11141b]/50 text-neutral-500'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                disabled={!listing.floorPlanImageUrl}
+                checked={Boolean(listing.floorPlanImageUrl && includeFloorPlanSlide)}
+                onChange={(e) => setIncludeFloorPlanSlide(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <FileSpreadsheet className="h-3.5 w-3.5 text-[#d4af7a]" />
+              <span>1. Floor Plan Intro Card</span>
+            </span>
+            <span className="text-[10px] text-neutral-400">
+              {listing.floorPlanImageUrl ? 'Ready' : 'Not uploaded'}
+            </span>
+          </label>
+
+          {/* Rooms / Spaces Individual Checklist */}
+          <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+            {allRooms.map((room, idx) => {
+              const hasPhoto = Boolean(room.originalImageUrl);
+              const media = getRoomActiveMedia(room);
+              const included = hasPhoto && room.includeInTour !== false;
+
+              return (
+                <div
+                  key={room.id}
+                  className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 transition ${
+                    !hasPhoto
+                      ? 'border-dashed border-white/8 opacity-50'
+                      : room.id === activeRoom.id && tourScope === 'single-room'
+                        ? 'border-[#d4af7a]/50 bg-[#1a1f2b]'
+                        : 'border-white/6 bg-[#141820]/80'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    {tourScope === 'all-rooms' && (
+                      <input
+                        type="checkbox"
+                        disabled={!hasPhoto}
+                        checked={included}
+                        onChange={(e) => onToggleRoomInTour(room.id, e.target.checked)}
+                        className="accent-[#d4af7a] shrink-0"
+                      />
+                    )}
+                    <div
+                      onClick={() => {
+                        if (hasPhoto) onSelectRoom(room.id);
+                      }}
+                      className="min-w-0 cursor-pointer"
+                    >
+                      <div className="text-[11px] font-medium text-neutral-200 truncate">
+                        {room.name}
+                      </div>
+                      <div className="text-[10px] text-neutral-400 truncate">
+                        {!hasPhoto
+                          ? 'No photo uploaded yet'
+                          : media.original360Url
+                            ? 'Before/After + Original 360°'
+                            : media.isStaged
+                              ? `Before/After (${media.styleLabel}) + Glide`
+                              : 'Original Photo + Glide'}
+                      </div>
+                    </div>
+                  </div>
+
+                  {hasPhoto && (
+                    <div className="flex items-center gap-1 shrink-0">
+                      {media.original360Url && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
+                          <CheckCircle2 className="h-2.5 w-2.5" />
+                          360°
+                        </span>
+                      )}
+                      {tourScope === 'all-rooms' ? (
+                        <>
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => onReorderRoom(room.id, 'up')}
+                            className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                          >
+                            <ArrowUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === allRooms.length - 1}
+                            onClick={() => onReorderRoom(room.id, 'down')}
+                            className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                          >
+                            <ArrowDown className="h-3 w-3" />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRecordCurrentRoom(room)}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#d4af7a]/20 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a] hover:text-[#0b0d10]"
+                        >
+                          <Play className="h-2.5 w-2.5" />
+                          Record
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Facilities Master + Individual Selection */}
+          <div
+            className={`rounded-lg border p-2 space-y-1.5 ${
+              facilities.length > 0
+                ? 'border-[#d4af7a]/30 bg-[#141820]'
+                : 'border-white/5 bg-[#11141b]/50'
+            }`}
+          >
+            <label
+              className={`flex items-center justify-between text-[11px] ${
+                facilities.length > 0 ? 'text-neutral-200 cursor-pointer' : 'text-neutral-500'
+              }`}
+            >
+              <span className="flex items-center gap-2">
                 <input
                   type="checkbox"
-                  checked={includeWatermark}
-                  onChange={(e) => setIncludeWatermark(e.target.checked)}
+                  disabled={facilities.length === 0}
+                  checked={facilities.length > 0 && includeFacilitiesFinale}
+                  onChange={(e) => setIncludeFacilitiesFinale(e.target.checked)}
                   className="accent-[#d4af7a]"
                 />
-                Titles
-              </label>
-              <label className="flex items-center gap-1 text-[11px] text-neutral-300 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={includeSubtitles}
-                  onChange={(e) => setIncludeSubtitles(e.target.checked)}
-                  className="accent-[#d4af7a]"
-                />
-                <Captions className="h-3 w-3 text-[#d4af7a]" />
-                Captions
-              </label>
-            </div>
+                <Trees className="h-3.5 w-3.5 text-[#d4af7a]" />
+                <span>3. Facilities &amp; Exterior Finale</span>
+              </span>
+              <span className="text-[10px] text-neutral-400">
+                {facilities.length > 0
+                  ? `${checkedFacilities.length}/${facilities.length} selected`
+                  : 'None uploaded'}
+              </span>
+            </label>
+
+            {facilities.length > 0 && includeFacilitiesFinale && (
+              <div className="space-y-1 pl-5 max-h-24 overflow-y-auto">
+                {facilities.map((fac) => (
+                  <label
+                    key={fac.id}
+                    className="flex items-center gap-2 text-[11px] text-neutral-300 cursor-pointer hover:text-white"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={fac.includeInTour !== false}
+                      onChange={(e) => onToggleFacilityInTour(fac.id, e.target.checked)}
+                      className="accent-[#d4af7a]"
+                    />
+                    <img
+                      src={fac.imageUrl}
+                      alt={fac.name}
+                      className="h-5 w-7 rounded object-cover border border-white/10 shrink-0"
+                    />
+                    <span className="truncate">{fac.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Aspect Ratio + Titles & Captions */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setAspectRatio('16:9')}
+              className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
+                aspectRatio === '16:9'
+                  ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                  : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Monitor className="h-3 w-3" />
+              16:9
+            </button>
+            <button
+              type="button"
+              onClick={() => setAspectRatio('9:16')}
+              className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
+                aspectRatio === '9:16'
+                  ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                  : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Smartphone className="h-3 w-3" />
+              9:16 Reels
+            </button>
+          </div>
+
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-1 text-[11px] text-neutral-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeWatermark}
+                onChange={(e) => setIncludeWatermark(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              Show Room Titles
+            </label>
+            <label className="flex items-center gap-1 text-[11px] text-neutral-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeSubtitles}
+                onChange={(e) => setIncludeSubtitles(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <Captions className="h-3 w-3 text-[#d4af7a]" />
+              Captions
+            </label>
           </div>
         </div>
 
@@ -2536,18 +2546,6 @@ export default function VideoMockupStudio({
           <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b0d10] p-1">
             <button
               type="button"
-              onClick={() => setTourScope('all-rooms')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                tourScope === 'all-rooms'
-                  ? 'bg-[#d4af7a] text-[#0b0d10]'
-                  : 'text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Building2 className="h-3.5 w-3.5" />
-              All Rooms Tour ({combinedVideos.length})
-            </button>
-            <button
-              type="button"
               onClick={() => setTourScope('single-room')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 tourScope === 'single-room'
@@ -2557,6 +2555,18 @@ export default function VideoMockupStudio({
             >
               <Compass className="h-3.5 w-3.5" />
               Current Room ({activeRoom.videos.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTourScope('all-rooms')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                tourScope === 'all-rooms'
+                  ? 'bg-[#d4af7a] text-[#0b0d10]'
+                  : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Building2 className="h-3.5 w-3.5" />
+              All Rooms Tour ({combinedVideos.length})
             </button>
           </div>
 
@@ -2631,10 +2641,18 @@ export default function VideoMockupStudio({
                       } flex flex-col items-center`}
                     >
                       <img
-                        src={selectedAvatar.imageUrl}
+                        src={
+                          avatarFrameStyle === 'standing' && selectedAvatar.fullBodyImageUrl
+                            ? selectedAvatar.fullBodyImageUrl
+                            : selectedAvatar.imageUrl
+                        }
                         alt={avatarPresenterLabel}
-                        className={`h-12 w-12 object-cover border-2 border-[#d4af7a] shadow-lg ${
-                          avatarFrameStyle === 'circle' ? 'rounded-full' : 'rounded-lg'
+                        className={`object-cover border-2 border-[#d4af7a] shadow-lg ${
+                          avatarFrameStyle === 'circle'
+                            ? 'h-12 w-12 rounded-full'
+                            : avatarFrameStyle === 'standing'
+                              ? 'h-16 w-10 rounded-lg bg-white/95 object-top'
+                              : 'h-12 w-12 rounded-lg'
                         }`}
                       />
                       <span className="mt-0.5 rounded-full bg-black/80 px-1.5 py-0.5 text-[8px] font-medium text-[#eed4aa] max-w-[80px] truncate">
