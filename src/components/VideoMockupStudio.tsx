@@ -1,12 +1,13 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Building2,
+  Captions,
   CheckCircle2,
   Clapperboard,
   Compass,
@@ -17,13 +18,19 @@ import {
   Loader2,
   MapPin,
   Mic,
+  MicOff,
   Monitor,
   Play,
   Smartphone,
   Sparkles,
+  Square,
+  Trash2,
   Trees,
+  Upload,
+  UserCircle2,
   Video,
   Volume2,
+  Wand2,
 } from 'lucide-react';
 import {
   PROPERTY_SECTORS,
@@ -32,7 +39,19 @@ import {
 } from '@/lib/styles-catalog';
 import { ensureImageDataUrl } from '@/lib/image-utils';
 import {
+  buildFreeTemplateScript,
+  DEFAULT_AVATARS,
+  drawSubtitleCaption,
+  drawTalkingAvatarOverlay,
+  extractSpeechEnvelope,
+} from '@/lib/talking-avatar';
+import {
+  AvatarFrameStyle,
+  AvatarOption,
+  AvatarPosition,
+  CustomVoiceTrack,
   FacilityPhoto,
+  NarrationSource,
   NarrationTone,
   PropertyListing,
   RoomPhoto,
@@ -55,6 +74,7 @@ interface VideoMockupStudioProps {
   onChangeAddress: (address: string) => void;
   onSelectRoom: (roomId: string) => void;
   onToggleRoomInTour: (roomId: string, include: boolean) => void;
+  onToggleFacilityInTour: (facId: string, include: boolean) => void;
   onReorderRoom: (roomId: string, direction: 'up' | 'down') => void;
   onAutoSortRoomsForTour: () => void;
   onAddRoomVideo: (roomId: string, video: VideoMockup) => void;
@@ -79,7 +99,7 @@ const SPIN_SPEED_OPTIONS: {
   },
   {
     id: 'ultra-slow',
-    label: 'Ultra-Slow Luxury (20s)',
+    label: 'Ultra-Slow (20s)',
     msPerRoomShowcase: 20000,
     desc: 'Unhurried luxury showroom pace',
   },
@@ -163,6 +183,30 @@ function loadImage(src: string): Promise<HTMLImageElement> {
   });
 }
 
+function formatDuration(sec?: number): string {
+  if (!sec || !Number.isFinite(sec)) return '0:00';
+  const total = Math.max(0, Math.round(sec));
+  const m = Math.floor(total / 60);
+  const s = total % 60;
+  return `${m}:${s.toString().padStart(2, '0')}`;
+}
+
+async function measureAudioDuration(url: string): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    const audio = new Audio();
+    audio.preload = 'metadata';
+    audio.onloadedmetadata = () => {
+      if (Number.isFinite(audio.duration)) {
+        resolve(audio.duration);
+      } else {
+        resolve(undefined);
+      }
+    };
+    audio.onerror = () => resolve(undefined);
+    audio.src = url;
+  });
+}
+
 export default function VideoMockupStudio({
   listing,
   activeRoom,
@@ -176,6 +220,7 @@ export default function VideoMockupStudio({
   onChangeAddress,
   onSelectRoom,
   onToggleRoomInTour,
+  onToggleFacilityInTour,
   onReorderRoom,
   onAutoSortRoomsForTour,
   onAddRoomVideo,
@@ -183,15 +228,20 @@ export default function VideoMockupStudio({
   apiKey,
   onOpenApiKeyModal,
 }: VideoMockupStudioProps) {
-  const [tourScope, setTourScope] = useState<'single-room' | 'all-rooms'>('single-room');
+  const [tourScope, setTourScope] = useState<'single-room' | 'all-rooms'>('all-rooms');
   const [spinSpeed, setSpinSpeed] = useState<SpinSpeedPreset>('calm-3d');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
+
+  // Granular Video Item Selection Controls
   const [includeFloorPlanSlide, setIncludeFloorPlanSlide] = useState(true);
+  const [includeBeforeAfter, setIncludeBeforeAfter] = useState(true);
+  const [includeRoomShowcase, setIncludeRoomShowcase] = useState(true);
   const [includeFacilitiesFinale, setIncludeFacilitiesFinale] = useState(true);
   const [includeWatermark, setIncludeWatermark] = useState(true);
+  const [includeSubtitles, setIncludeSubtitles] = useState(false);
 
-  // Voice Narration State
-  const [enableNarration, setEnableNarration] = useState<boolean>(true);
+  // Voice & Narrative Studio State
+  const [narrationSource, setNarrationSource] = useState<NarrationSource>('my-voice');
   const [voiceGender, setVoiceGender] = useState<VoiceGender>('female');
   const [voiceName, setVoiceName] = useState<string>('Kore');
   const [narrationTone, setNarrationTone] = useState<NarrationTone>('luxury');
@@ -202,6 +252,32 @@ export default function VideoMockupStudio({
   const [narrationAudioUrl, setNarrationAudioUrl] = useState<string>('');
   const [cachedAudioKey, setCachedAudioKey] = useState<string>('');
 
+  // Custom "My Voice" Recorder & Upload Library State
+  const [customVoiceLabelDraft, setCustomVoiceLabelDraft] = useState<string>('My Agent Voice');
+  const [customVoices, setCustomVoices] = useState<CustomVoiceTrack[]>([]);
+  const [activeCustomVoiceId, setActiveCustomVoiceId] = useState<string | null>(null);
+  const [isMicRecording, setIsMicRecording] = useState<boolean>(false);
+  const [micElapsedSec, setMicElapsedSec] = useState<number>(0);
+  const [micLevel, setMicLevel] = useState<number>(0);
+
+  const micRecorderRef = useRef<MediaRecorder | null>(null);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const micChunksRef = useRef<BlobPart[]>([]);
+  const micTimerRef = useRef<number | null>(null);
+  const micRafRef = useRef<number | null>(null);
+  const micAudioCtxRef = useRef<AudioContext | null>(null);
+  const voiceFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Talking Avatar Studio State
+  const [enableAvatar, setEnableAvatar] = useState<boolean>(false);
+  const [avatarOptions, setAvatarOptions] = useState<AvatarOption[]>(DEFAULT_AVATARS);
+  const [selectedAvatarId, setSelectedAvatarId] = useState<string>(DEFAULT_AVATARS[0].id);
+  const [avatarPresenterLabel, setAvatarPresenterLabel] = useState<string>(DEFAULT_AVATARS[0].name);
+  const [avatarFrameStyle, setAvatarFrameStyle] = useState<AvatarFrameStyle>('circle');
+  const [avatarPosition, setAvatarPosition] = useState<AvatarPosition>('bottom-right');
+  const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Video Generation & Playback State
   const [isVeoGenerating, setIsVeoGenerating] = useState(false);
   const [veoStatusText, setVeoStatusText] = useState('');
   const [isRecording, setIsRecording] = useState(false);
@@ -233,6 +309,26 @@ export default function VideoMockupStudio({
     }
   }, [voiceGender, voiceName]);
 
+  // Cleanup microphone streams on unmount
+  useEffect(() => {
+    return () => {
+      if (micTimerRef.current) window.clearInterval(micTimerRef.current);
+      if (micRafRef.current) cancelAnimationFrame(micRafRef.current);
+      if (micStreamRef.current) {
+        micStreamRef.current.getTracks().forEach((t) => t.stop());
+      }
+      if (micAudioCtxRef.current) {
+        micAudioCtxRef.current.close().catch(() => {});
+      }
+    };
+  }, []);
+
+  const activeCustomVoice =
+    customVoices.find((v) => v.id === activeCustomVoiceId) || customVoices[0] || null;
+
+  const selectedAvatar =
+    avatarOptions.find((a) => a.id === selectedAvatarId) || avatarOptions[0];
+
   const activeLocationVideo =
     activeRoom.videos.find((v) => v.id === selectedRoomVideoId) ||
     activeRoom.videos[0] ||
@@ -251,6 +347,7 @@ export default function VideoMockupStudio({
 
   const roomsWithPhotos = allRooms.filter((r) => Boolean(r.originalImageUrl));
   const checkedTourRooms = roomsWithPhotos.filter((r) => r.includeInTour !== false);
+  const checkedFacilities = facilities.filter((f) => f.includeInTour !== false);
 
   const sectorLabel =
     PROPERTY_SECTORS.find((s) => s.id === listing.sector)?.label || listing.sector;
@@ -259,6 +356,234 @@ export default function VideoMockupStudio({
     listing.subType;
 
   const genderVoiceList = VOICE_OPTIONS.filter((v) => v.gender === voiceGender);
+
+  // ── MICROPHONE VOICE RECORDING (MY VOICE) ──
+  const stopMicHardware = () => {
+    if (micTimerRef.current) {
+      window.clearInterval(micTimerRef.current);
+      micTimerRef.current = null;
+    }
+    if (micRafRef.current) {
+      cancelAnimationFrame(micRafRef.current);
+      micRafRef.current = null;
+    }
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+    }
+    if (micAudioCtxRef.current) {
+      micAudioCtxRef.current.close().catch(() => {});
+      micAudioCtxRef.current = null;
+    }
+    setMicLevel(0);
+  };
+
+  const handleStartMicRecording = async () => {
+    setErrorMsg(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setErrorMsg('Microphone recording is not supported in this browser. Try uploading an audio file instead.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = stream;
+
+      const mimeOptions = [
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/mp4',
+        'audio/ogg;codecs=opus',
+      ];
+      const chosenMime = mimeOptions.find((m) => MediaRecorder.isTypeSupported(m)) || '';
+      const recorder = new MediaRecorder(
+        stream,
+        chosenMime ? { mimeType: chosenMime } : undefined
+      );
+      micRecorderRef.current = recorder;
+      micChunksRef.current = [];
+
+      const startedAt = Date.now();
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) micChunksRef.current.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        const elapsedSec = Math.max(1, (Date.now() - startedAt) / 1000);
+        const blob = new Blob(micChunksRef.current, { type: chosenMime || 'audio/webm' });
+        const audioUrl = URL.createObjectURL(blob);
+        const measuredDur = await measureAudioDuration(audioUrl);
+        const cleanLabel =
+          customVoiceLabelDraft.trim() || `My Voice #${customVoices.length + 1}`;
+        const newTrack: CustomVoiceTrack = {
+          id: `myvoice-${Date.now()}`,
+          label: cleanLabel,
+          audioUrl,
+          source: 'recorded',
+          durationSec: measuredDur || elapsedSec,
+          createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        };
+        setCustomVoices((prev) => [newTrack, ...prev]);
+        setActiveCustomVoiceId(newTrack.id);
+        setNarrationSource('my-voice');
+        stopMicHardware();
+        setIsMicRecording(false);
+        setMicElapsedSec(0);
+      };
+
+      // Live mic level meter
+      try {
+        const AudioContextCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const aCtx = new AudioContextCtor();
+        micAudioCtxRef.current = aCtx;
+        const src = aCtx.createMediaStreamSource(stream);
+        const analyser = aCtx.createAnalyser();
+        analyser.fftSize = 256;
+        src.connect(analyser);
+        const dataArr = new Uint8Array(analyser.frequencyBinCount);
+        const tickMeter = () => {
+          analyser.getByteTimeDomainData(dataArr);
+          let sum = 0;
+          for (let i = 0; i < dataArr.length; i++) {
+            const v = (dataArr[i] - 128) / 128;
+            sum += v * v;
+          }
+          const rms = Math.sqrt(sum / dataArr.length);
+          setMicLevel(Math.min(1, rms * 4.5));
+          micRafRef.current = requestAnimationFrame(tickMeter);
+        };
+        tickMeter();
+      } catch {
+        // Meter is decorative; recording still works
+      }
+
+      recorder.start();
+      setIsMicRecording(true);
+      setMicElapsedSec(0);
+      micTimerRef.current = window.setInterval(() => {
+        setMicElapsedSec((prev) => prev + 1);
+      }, 1000);
+    } catch (err: unknown) {
+      stopMicHardware();
+      setIsMicRecording(false);
+      setErrorMsg(
+        err instanceof Error
+          ? `Microphone access error: ${err.message}`
+          : 'Could not access microphone. Please allow microphone permission or upload an audio file.'
+      );
+    }
+  };
+
+  const handleStopMicRecording = () => {
+    if (micRecorderRef.current && micRecorderRef.current.state !== 'inactive') {
+      micRecorderRef.current.stop();
+    } else {
+      stopMicHardware();
+      setIsMicRecording(false);
+    }
+  };
+
+  const handleUploadCustomVoiceFile = async (file: File) => {
+    setErrorMsg(null);
+    if (!file.type.startsWith('audio/') && !file.name.match(/\.(mp3|wav|m4a|webm|ogg|aac)$/i)) {
+      setErrorMsg('Please upload a valid audio file (MP3, WAV, M4A, WebM, or OGG).');
+      return;
+    }
+    const audioUrl = URL.createObjectURL(file);
+    const durationSec = await measureAudioDuration(audioUrl);
+    const fileBaseName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ');
+    const cleanLabel =
+      customVoiceLabelDraft.trim() && customVoiceLabelDraft.trim() !== 'My Agent Voice'
+        ? customVoiceLabelDraft.trim()
+        : fileBaseName || `Uploaded Voice #${customVoices.length + 1}`;
+
+    const newTrack: CustomVoiceTrack = {
+      id: `myvoice-${Date.now()}`,
+      label: cleanLabel,
+      audioUrl,
+      source: 'uploaded',
+      durationSec,
+      createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+    };
+    setCustomVoices((prev) => [newTrack, ...prev]);
+    setActiveCustomVoiceId(newTrack.id);
+    setNarrationSource('my-voice');
+  };
+
+  const handleRenameCustomVoice = (id: string, newLabel: string) => {
+    setCustomVoices((prev) =>
+      prev.map((v) => (v.id === id ? { ...v, label: newLabel } : v))
+    );
+  };
+
+  const handleDeleteCustomVoice = (id: string) => {
+    setCustomVoices((prev) => {
+      const remaining = prev.filter((v) => v.id !== id);
+      if (activeCustomVoiceId === id) {
+        setActiveCustomVoiceId(remaining[0]?.id || null);
+      }
+      return remaining;
+    });
+  };
+
+  // ── CUSTOM AVATAR PHOTO UPLOAD ──
+  const handleUploadCustomAvatar = async (file: File) => {
+    setErrorMsg(null);
+    try {
+      const rawUrl = URL.createObjectURL(file);
+      const img = await loadImage(rawUrl);
+      URL.revokeObjectURL(rawUrl);
+
+      const maxDim = 768;
+      const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.max(1, Math.round(img.width * scale));
+      c.height = Math.max(1, Math.round(img.height * scale));
+      const cctx = c.getContext('2d');
+      if (!cctx) throw new Error('Canvas unavailable');
+      cctx.drawImage(img, 0, 0, c.width, c.height);
+      const dataUrl = c.toDataURL('image/jpeg', 0.92);
+
+      const rawName = file.name.replace(/\.[^/.]+$/, '').replace(/[-_]+/g, ' ');
+      const niceName =
+        rawName.length > 0
+          ? rawName.charAt(0).toUpperCase() + rawName.slice(1)
+          : 'My Agent Photo';
+      const newAvatar: AvatarOption = {
+        id: `custom-avatar-${Date.now()}`,
+        name: niceName,
+        role: 'Custom Agent Photo',
+        imageUrl: dataUrl,
+        isCustom: true,
+      };
+      setAvatarOptions((prev) => [newAvatar, ...prev]);
+      setSelectedAvatarId(newAvatar.id);
+      setAvatarPresenterLabel(niceName);
+      setEnableAvatar(true);
+    } catch {
+      setErrorMsg('Could not read uploaded avatar photo. Please use JPG, PNG, or WebP.');
+    }
+  };
+
+  // ── NARRATIVE SCRIPT HELPERS (FREE TEMPLATE + AI SUGGESTIONS) ──
+  const handleAutoDraftFreeScript = () => {
+    setErrorMsg(null);
+    const targetRooms = tourScope === 'all-rooms' ? checkedTourRooms : [activeRoom];
+    const draft = buildFreeTemplateScript({
+      propertyTitle,
+      address: listing.address,
+      sector: listing.sector,
+      subTypeLabel,
+      specs: listing.specs,
+      roomNames: targetRooms.map((r) => r.name),
+      facilityNames:
+        includeFacilitiesFinale ? checkedFacilities.map((f) => f.name) : [],
+      includeFloorPlan: Boolean(includeFloorPlanSlide && listing.floorPlanImageUrl),
+    });
+    setNarrationScript(draft);
+  };
 
   const handleSuggestNarratives = async () => {
     setErrorMsg(null);
@@ -288,9 +613,7 @@ export default function VideoMockupStudio({
           toiletCount: listing.toiletCount,
           roomNames: targetRoomsForScript.map((r) => r.name),
           facilityNames:
-            tourScope === 'all-rooms' && includeFacilitiesFinale
-              ? facilities.map((f) => f.name)
-              : [],
+            includeFacilitiesFinale ? checkedFacilities.map((f) => f.name) : [],
           tone: narrationTone,
           tourScope,
           targetDurationSec: approxSec,
@@ -318,7 +641,7 @@ export default function VideoMockupStudio({
     const cleanScript = narrationScript.trim();
     if (!cleanScript) {
       throw new Error(
-        'Enter a narration script or click "Suggest Script (AI)" first.'
+        'Enter a narration script or click "Auto-Draft Free" / "Suggest Script (AI)" first.'
       );
     }
 
@@ -363,51 +686,85 @@ export default function VideoMockupStudio({
   };
 
   /**
-   * Authentic Property Walkthrough Compiler (ZERO fake walls, ZERO synthetic doors!):
-   * 1. Floor Plan Intro Slide (if uploaded)
-   * 2. Each Selected Room:
-   *    - Side-by-Side Before & After Staging Showcase (4.6s)
-   *    - If room has a real uploaded `original360Url`: Calm Slow 360° inside that real 360° photo.
-   *    - Otherwise (standard photo / staging): Calm Slow 3D Spatial Perspective Glide strictly within the real staged photo!
-   * 3. Property Facilities & Exterior Finale (if uploaded)
-   * + Synchronized Gemini AI Voice Narration baked into the video!
+   * Authentic Modular Property Walkthrough Compiler (ZERO fake walls, ZERO synthetic doors!):
+   * User selects exactly what to include:
+   * 1. Floor Plan Intro Slide (if uploaded & checked)
+   * 2. Each Selected Room / Space:
+   *    - Before & After Staging split-screen (if checked)
+   *    - Real 360° Rotation (ONLY if room has uploaded real 360°) OR Authentic Staged Spatial Glide (if checked)
+   * 3. Each Selected Facility & Exterior photo (if checked)
+   * + Synchronized Custom User Voice (Recorded/Uploaded) OR Gemini AI Voice
+   * + Optional Talking Avatar Presenter synced in real time to speech amplitude
+   * + Optional Subtitles / Captions
    */
   const recordWalkthroughSequence = async (opts: {
     targetRooms: RoomPhoto[];
     showFloorPlan: boolean;
-    showFacilities: boolean;
+    showBeforeAfter: boolean;
+    showRoomShowcase: boolean;
+    selectedFacilities: FacilityPhoto[];
     progressPrefix: string;
-  }): Promise<{ videoBlobUrl: string; hasNarration: boolean }> => {
-    const { targetRooms, showFloorPlan, showFacilities, progressPrefix } = opts;
+  }): Promise<{
+    videoBlobUrl: string;
+    hasNarration: boolean;
+    hasAvatar: boolean;
+    voiceLabel?: string;
+  }> => {
+    const {
+      targetRooms,
+      showFloorPlan,
+      showBeforeAfter,
+      showRoomShowcase,
+      selectedFacilities,
+      progressPrefix,
+    } = opts;
 
     const validRooms = targetRooms.filter((r) => Boolean(r.originalImageUrl));
-    if (validRooms.length === 0) {
-      throw new Error('Please upload at least one room photo to record a walkthrough.');
+    const willShowFloorPlan = Boolean(showFloorPlan && listing.floorPlanImageUrl);
+    const willShowRooms = validRooms.length > 0 && (showBeforeAfter || showRoomShowcase);
+    const willShowFacilities = selectedFacilities.length > 0;
+
+    if (!willShowFloorPlan && !willShowRooms && !willShowFacilities) {
+      throw new Error(
+        'Select at least one item to show in the video (Floor Plan, Before/After, 360°/Glide, or Facilities).'
+      );
     }
 
-    let voiceAudioDataUrl: string | null = null;
-    if (enableNarration && narrationScript.trim()) {
+    // Resolve Voice Audio Source (My Voice vs AI Voice vs Silent)
+    let voiceAudioUrl: string | null = null;
+    let activeVoiceLabel: string | undefined;
+
+    if (narrationSource === 'my-voice') {
+      if (activeCustomVoice) {
+        voiceAudioUrl = activeCustomVoice.audioUrl;
+        activeVoiceLabel = activeCustomVoice.label || 'My Voice';
+      }
+    } else if (narrationSource === 'ai-voice' && narrationScript.trim()) {
       setRecordingStatus(`${progressPrefix}Synthesizing ${voiceName} AI voice narration...`);
-      voiceAudioDataUrl = await synthesizeVoiceAudio();
+      voiceAudioUrl = await synthesizeVoiceAudio();
+      activeVoiceLabel = `${voiceName} AI`;
     }
 
-    const preparedRooms = validRooms.map((room) => {
-      const media = getRoomActiveMedia(room);
-      return {
-        id: room.id,
-        name: room.name,
-        styleLabel: media.styleLabel,
-        originalImageUrl: room.originalImageUrl,
-        imageUrl: media.imageUrl,
-        original360Url: media.original360Url,
-      };
-    });
+    const preparedRooms = willShowRooms
+      ? validRooms.map((room) => {
+          const media = getRoomActiveMedia(room);
+          return {
+            id: room.id,
+            name: room.name,
+            styleLabel: media.styleLabel,
+            originalImageUrl: room.originalImageUrl,
+            imageUrl: media.imageUrl,
+            original360Url: media.original360Url,
+          };
+        })
+      : [];
 
     const outW = aspectRatio === '16:9' ? 1280 : 720;
     const outH = aspectRatio === '16:9' ? 720 : 1280;
 
     // Offscreen WebGLRenderer only used for rooms that have a real uploaded 360° photo
-    const hasAnyReal360 = preparedRooms.some((r) => Boolean(r.original360Url));
+    const hasAnyReal360 =
+      showRoomShowcase && preparedRooms.some((r) => Boolean(r.original360Url));
     const renderer = hasAnyReal360
       ? new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
       : null;
@@ -431,9 +788,13 @@ export default function VideoMockupStudio({
     const ctx = outCanvas.getContext('2d');
     if (!ctx) throw new Error('Canvas 2D context unavailable.');
 
-    const floorPlanImg =
-      showFloorPlan && listing.floorPlanImageUrl
-        ? await loadImage(listing.floorPlanImageUrl).catch(() => null)
+    const floorPlanImg = willShowFloorPlan && listing.floorPlanImageUrl
+      ? await loadImage(listing.floorPlanImageUrl).catch(() => null)
+      : null;
+
+    const avatarImg =
+      enableAvatar && selectedAvatar?.imageUrl
+        ? await loadImage(selectedAvatar.imageUrl).catch(() => null)
         : null;
 
     const roomAssets: Array<{
@@ -450,7 +811,7 @@ export default function VideoMockupStudio({
       let scene360: THREE.Scene | null = null;
       let dispose360: (() => void) | null = null;
 
-      if (pr.original360Url) {
+      if (showRoomShowcase && pr.original360Url) {
         const img360 = await loadImage(pr.original360Url);
         const tex = new THREE.Texture(img360);
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -474,18 +835,20 @@ export default function VideoMockupStudio({
     }
 
     const loadedFacilities: Array<{ name: string; img: HTMLImageElement }> = [];
-    if (showFacilities && facilities.length > 0) {
-      for (const fac of facilities) {
+    if (willShowFacilities) {
+      for (const fac of selectedFacilities) {
         const fImg = await loadImage(fac.imageUrl).catch(() => null);
         if (fImg) loadedFacilities.push({ name: fac.name, img: fImg });
       }
     }
 
+    // Decode audio & extract real-time 60fps speech amplitude envelope for Talking Avatar lip-sync
     let audioCtx: AudioContext | null = null;
     let decodedVoiceBuffer: AudioBuffer | null = null;
     let audioStreamDest: MediaStreamAudioDestinationNode | null = null;
+    let speechEnvelope: Float32Array | null = null;
 
-    if (voiceAudioDataUrl) {
+    if (voiceAudioUrl) {
       try {
         const AudioContextCtor =
           window.AudioContext ||
@@ -494,13 +857,15 @@ export default function VideoMockupStudio({
         if (audioCtx.state === 'suspended') {
           await audioCtx.resume();
         }
-        const wavRes = await fetch(voiceAudioDataUrl);
-        const wavArrayBuf = await wavRes.arrayBuffer();
-        decodedVoiceBuffer = await audioCtx.decodeAudioData(wavArrayBuf);
+        const audioRes = await fetch(voiceAudioUrl);
+        const audioArrayBuf = await audioRes.arrayBuffer();
+        decodedVoiceBuffer = await audioCtx.decodeAudioData(audioArrayBuf);
+        speechEnvelope = extractSpeechEnvelope(decodedVoiceBuffer, 60);
         audioStreamDest = audioCtx.createMediaStreamDestination();
       } catch {
         decodedVoiceBuffer = null;
         audioStreamDest = null;
+        speechEnvelope = null;
       }
     }
 
@@ -612,34 +977,104 @@ export default function VideoMockupStudio({
       ctx.fillStyle = grad;
       ctx.fillRect(0, outH - 130, outW, 130);
 
+      const textLeft =
+        avatarImg && avatarPosition === 'bottom-left' ? 248 : 32;
+
       ctx.fillStyle = '#d4af7a';
       ctx.font = '600 13px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(subtitle, 32, outH - 56);
+      ctx.fillText(subtitle, textLeft, outH - 56);
 
       ctx.fillStyle = '#ffffff';
-      ctx.font = '600 23px -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(mainTitle, 32, outH - 26);
+      ctx.font = '600 22px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillText(mainTitle, textLeft, outH - 26);
     };
 
-    const floorPlanMs = floorPlanImg ? 4200 : 0;
-    const sideBySideMs = 4600;
-    let showcaseMs = speedConfig.msPerRoomShowcase;
-    const facilityEachMs = 3800;
-    const facilitiesTotalMs = loadedFacilities.length * facilityEachMs;
+    // Timing calculations
+    let floorPlanMs = floorPlanImg ? 4200 : 0;
+    let sideBySideMs = showBeforeAfter && preparedRooms.length > 0 ? 4600 : 0;
+    let showcaseMs =
+      showRoomShowcase && preparedRooms.length > 0 ? speedConfig.msPerRoomShowcase : 0;
+    let facilityEachMs = loadedFacilities.length > 0 ? 3800 : 0;
 
     const baseTotalMs =
-      floorPlanMs + (sideBySideMs + showcaseMs) * preparedRooms.length + facilitiesTotalMs;
-    const voiceTotalMs = decodedVoiceBuffer ? decodedVoiceBuffer.duration * 1000 + 1200 : 0;
-    if (voiceTotalMs > baseTotalMs && preparedRooms.length > 0) {
-      const extraPerRoom = Math.ceil((voiceTotalMs - baseTotalMs) / preparedRooms.length);
-      showcaseMs += extraPerRoom;
+      floorPlanMs +
+      (sideBySideMs + showcaseMs) * preparedRooms.length +
+      loadedFacilities.length * facilityEachMs;
+
+    const voiceDelaySec = 0.35;
+    const voiceTotalMs = decodedVoiceBuffer
+      ? decodedVoiceBuffer.duration * 1000 + voiceDelaySec * 1000 + 800
+      : 0;
+
+    // Stretch timeline cleanly if the user's voice narration is longer than the visual slides
+    if (voiceTotalMs > baseTotalMs) {
+      const deficit = voiceTotalMs - baseTotalMs;
+      if (showcaseMs > 0 && preparedRooms.length > 0) {
+        showcaseMs += Math.ceil(deficit / preparedRooms.length);
+      } else if (sideBySideMs > 0 && preparedRooms.length > 0) {
+        sideBySideMs += Math.ceil(deficit / preparedRooms.length);
+      } else if (facilityEachMs > 0 && loadedFacilities.length > 0) {
+        facilityEachMs += Math.ceil(deficit / loadedFacilities.length);
+      } else if (floorPlanMs > 0) {
+        floorPlanMs += deficit;
+      }
     }
 
     const perRoomTotalMs = sideBySideMs + showcaseMs;
-    const grandTotalMs =
-      floorPlanMs + perRoomTotalMs * preparedRooms.length + facilitiesTotalMs;
+    const grandTotalMs = Math.max(
+      1000,
+      floorPlanMs +
+        perRoomTotalMs * preparedRooms.length +
+        loadedFacilities.length * facilityEachMs
+    );
+
+    const drawForegroundOverlays = (globalElapsedMs: number) => {
+      const globalSec = globalElapsedMs / 1000;
+      const globalProgress = Math.min(1, globalElapsedMs / grandTotalMs);
+
+      if (includeSubtitles && narrationScript.trim()) {
+        drawSubtitleCaption(ctx, {
+          script: narrationScript,
+          progress: globalProgress,
+          outW,
+          outH,
+          avatarActive: Boolean(avatarImg),
+          avatarPosition,
+        });
+      }
+
+      if (avatarImg) {
+        let speechLevel = 0;
+        if (speechEnvelope) {
+          const audioTimeSec = globalSec - voiceDelaySec;
+          if (audioTimeSec >= 0) {
+            const envIdx = Math.floor(audioTimeSec * 60);
+            if (envIdx >= 0 && envIdx < speechEnvelope.length) {
+              speechLevel = speechEnvelope[envIdx];
+            }
+          }
+        } else if (narrationScript.trim()) {
+          // Gentle cadence animation if avatar is used with captions-only (no audio)
+          const wave = Math.sin(globalSec * 5.2) * Math.sin(globalSec * 2.1);
+          speechLevel = Math.max(0, wave * 0.55);
+        }
+
+        drawTalkingAvatarOverlay(ctx, {
+          avatarImg,
+          presenterLabel: avatarPresenterLabel || selectedAvatar?.name || 'Property Advisor',
+          voiceTag: activeVoiceLabel,
+          frameStyle: avatarFrameStyle,
+          position: avatarPosition,
+          outW,
+          outH,
+          timeSec: globalSec,
+          speechLevel,
+        });
+      }
+    };
 
     let cumulativeMs = 0;
+    const recordingWallStart = performance.now();
     recorder.start();
 
     let voiceSourceNode: AudioBufferSourceNode | null = null;
@@ -647,11 +1082,11 @@ export default function VideoMockupStudio({
       voiceSourceNode = audioCtx.createBufferSource();
       voiceSourceNode.buffer = decodedVoiceBuffer;
       voiceSourceNode.connect(audioStreamDest);
-      voiceSourceNode.start(audioCtx.currentTime + 0.35);
+      voiceSourceNode.start(audioCtx.currentTime + voiceDelaySec);
     }
 
     // ── SECTION 1: FLOOR PLAN INTRO SLIDE ──
-    if (floorPlanImg) {
+    if (floorPlanImg && floorPlanMs > 0) {
       setRecordingStatus(`${progressPrefix}Intro: Property Floor Plan & Layout...`);
       const fpStart = performance.now();
       await new Promise<void>((resolveFp) => {
@@ -714,6 +1149,8 @@ export default function VideoMockupStudio({
             ctx.fillRect(0, 0, outW, outH);
           }
 
+          drawForegroundOverlays(performance.now() - recordingWallStart);
+
           if (p < 1) setTimeout(tickFp, 16);
           else resolveFp();
         };
@@ -722,182 +1159,190 @@ export default function VideoMockupStudio({
       cumulativeMs += floorPlanMs;
     }
 
-    // ── SECTION 2: EACH ROOM (BEFORE & AFTER + REAL STAGED GLIDE OR REAL 360°) ──
+    // ── SECTION 2: EACH SELECTED ROOM (BEFORE & AFTER + REAL 360° OR STAGED GLIDE) ──
     for (let rIdx = 0; rIdx < preparedRooms.length; rIdx++) {
       const roomMeta = preparedRooms[rIdx];
       const assets = roomAssets[rIdx];
 
       // Phase 2A: Side-by-Side Before & After Staging
-      setRecordingStatus(
-        `${progressPrefix}${roomMeta.name} (${rIdx + 1}/${preparedRooms.length}) — Before & After Staging...`
-      );
-      const sbsStart = performance.now();
-      await new Promise<void>((resolvePhase1) => {
-        const tickPhase1 = () => {
-          const elapsed = performance.now() - sbsStart;
-          const p = Math.min(1, elapsed / sideBySideMs);
-          const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
-          const zoom = 1.01 + ease * 0.04;
+      if (sideBySideMs > 0) {
+        setRecordingStatus(
+          `${progressPrefix}${roomMeta.name} (${rIdx + 1}/${preparedRooms.length}) — Before & After Staging...`
+        );
+        const sbsStart = performance.now();
+        await new Promise<void>((resolvePhase1) => {
+          const tickPhase1 = () => {
+            const elapsed = performance.now() - sbsStart;
+            const p = Math.min(1, elapsed / sideBySideMs);
+            const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
+            const zoom = 1.01 + ease * 0.04;
 
-          setRecordingProgress(
-            Math.min(99, Math.round(((cumulativeMs + elapsed) / grandTotalMs) * 100))
-          );
-
-          ctx.fillStyle = '#090b0f';
-          ctx.fillRect(0, 0, outW, outH);
-
-          if (aspectRatio === '16:9') {
-            const halfW = Math.floor(outW / 2);
-            drawCoverInRect(assets.beforeImg, 0, 0, halfW - 2, outH, zoom);
-            drawCoverInRect(assets.afterImg, halfW + 2, 0, outW - halfW - 2, outH, zoom);
-
-            ctx.fillStyle = '#d4af7a';
-            ctx.fillRect(halfW - 2, 0, 4, outH);
-
-            ctx.fillStyle = 'rgba(11, 13, 16, 0.82)';
-            ctx.beginPath();
-            ctx.roundRect(24, 24, 184, 34, 17);
-            ctx.fill();
-            ctx.fillStyle = '#f4f2ed';
-            ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
-            ctx.fillText('BEFORE · ORIGINAL', 42, 45);
-
-            ctx.fillStyle = '#d4af7a';
-            ctx.beginPath();
-            ctx.roundRect(halfW + 24, 24, 270, 34, 17);
-            ctx.fill();
-            ctx.fillStyle = '#0b0d10';
-            ctx.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif';
-            const afterBadge = `AFTER · ${roomMeta.styleLabel.toUpperCase()}`.slice(0, 32);
-            ctx.fillText(afterBadge, halfW + 40, 45);
-          } else {
-            const halfH = Math.floor(outH / 2);
-            drawCoverInRect(assets.beforeImg, 0, 0, outW, halfH - 2, zoom);
-            drawCoverInRect(assets.afterImg, 0, halfH + 2, outW, outH - halfH - 2, zoom);
-
-            ctx.fillStyle = '#d4af7a';
-            ctx.fillRect(0, halfH - 2, outW, 4);
-
-            ctx.fillStyle = 'rgba(11, 13, 16, 0.82)';
-            ctx.beginPath();
-            ctx.roundRect(24, 24, 184, 34, 17);
-            ctx.fill();
-            ctx.fillStyle = '#f4f2ed';
-            ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
-            ctx.fillText('BEFORE · ORIGINAL', 42, 45);
-
-            ctx.fillStyle = '#d4af7a';
-            ctx.beginPath();
-            ctx.roundRect(24, halfH + 24, 270, 34, 17);
-            ctx.fill();
-            ctx.fillStyle = '#0b0d10';
-            ctx.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif';
-            const afterBadge = `AFTER · ${roomMeta.styleLabel.toUpperCase()}`.slice(0, 32);
-            ctx.fillText(afterBadge, 40, halfH + 45);
-          }
-
-          drawBrandingOverlay(
-            `BEFORE & AFTER STAGING · SPACE ${rIdx + 1}/${preparedRooms.length}`,
-            `${propertyTitle} — ${roomMeta.name}`
-          );
-
-          let fadeAlpha = 0;
-          if (p < 0.1) fadeAlpha = 1 - p / 0.1;
-          else if (p > 0.88) fadeAlpha = (p - 0.88) / 0.12;
-          if (fadeAlpha > 0) {
-            ctx.fillStyle = `rgba(9, 11, 15, ${fadeAlpha})`;
-            ctx.fillRect(0, 0, outW, outH);
-          }
-
-          if (p < 1) setTimeout(tickPhase1, 16);
-          else resolvePhase1();
-        };
-        tickPhase1();
-      });
-      cumulativeMs += sideBySideMs;
-
-      // Phase 2B: Real 360° Rotation (ONLY if real 360° uploaded) OR Authentic Staged Spatial Glide (ZERO fake walls!)
-      const isReal360 = Boolean(assets.scene360 && renderer);
-      setRecordingStatus(
-        `${progressPrefix}${roomMeta.name} (${rIdx + 1}/${preparedRooms.length}) — ${
-          isReal360 ? 'Original 360° Tour...' : 'Staged Spatial Glide...'
-        }`
-      );
-      const roomStart = performance.now();
-      await new Promise<void>((resolveRoom) => {
-        const tick = () => {
-          const elapsed = performance.now() - roomStart;
-          const p = Math.min(1, elapsed / showcaseMs);
-
-          setRecordingProgress(
-            Math.min(99, Math.round(((cumulativeMs + elapsed) / grandTotalMs) * 100))
-          );
-
-          const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
-
-          if (isReal360 && assets.scene360 && renderer) {
-            const gentleProgress = 0.82 * p + 0.18 * ease;
-            const yaw = -Math.PI / 2 - gentleProgress * Math.PI * 2;
-            camera360.lookAt(Math.cos(yaw), 0, Math.sin(yaw));
-            renderer.render(assets.scene360, camera360);
-            ctx.drawImage(renderer.domElement, 0, 0, outW, outH);
-
-            const degrees = Math.round(gentleProgress * 360);
-            ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
-            ctx.beginPath();
-            ctx.roundRect(24, 24, 245, 34, 17);
-            ctx.fill();
-            ctx.fillStyle = '#d4af7a';
-            ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
-            ctx.fillText(
-              `360° VIEW · ${degrees}°  (${rIdx + 1}/${preparedRooms.length})`,
-              40,
-              45
+            setRecordingProgress(
+              Math.min(99, Math.round(((cumulativeMs + elapsed) / grandTotalMs) * 100))
             );
-          } else {
-            // Strictly within the real staged photograph — smooth slow cinema push-in & gentle horizontal pan
+
             ctx.fillStyle = '#090b0f';
             ctx.fillRect(0, 0, outW, outH);
-            const zoom = 1.06 + ease * 0.10;
-            const panX = Math.sin(p * Math.PI) * 0.75 * (rIdx % 2 === 0 ? 1 : -1);
-            const panY = Math.sin(p * Math.PI) * -0.15;
-            drawCoverInRect(assets.afterImg, 0, 0, outW, outH, zoom, panX, panY);
 
-            ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
-            ctx.beginPath();
-            ctx.roundRect(24, 24, 255, 34, 17);
-            ctx.fill();
-            ctx.fillStyle = '#d4af7a';
-            ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
-            ctx.fillText(
-              `STAGED WALKTHROUGH (${rIdx + 1}/${preparedRooms.length})`,
-              40,
-              45
+            if (aspectRatio === '16:9') {
+              const halfW = Math.floor(outW / 2);
+              drawCoverInRect(assets.beforeImg, 0, 0, halfW - 2, outH, zoom);
+              drawCoverInRect(assets.afterImg, halfW + 2, 0, outW - halfW - 2, outH, zoom);
+
+              ctx.fillStyle = '#d4af7a';
+              ctx.fillRect(halfW - 2, 0, 4, outH);
+
+              ctx.fillStyle = 'rgba(11, 13, 16, 0.82)';
+              ctx.beginPath();
+              ctx.roundRect(24, 24, 184, 34, 17);
+              ctx.fill();
+              ctx.fillStyle = '#f4f2ed';
+              ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+              ctx.fillText('BEFORE · ORIGINAL', 42, 45);
+
+              ctx.fillStyle = '#d4af7a';
+              ctx.beginPath();
+              ctx.roundRect(halfW + 24, 24, 270, 34, 17);
+              ctx.fill();
+              ctx.fillStyle = '#0b0d10';
+              ctx.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif';
+              const afterBadge = `AFTER · ${roomMeta.styleLabel.toUpperCase()}`.slice(0, 32);
+              ctx.fillText(afterBadge, halfW + 40, 45);
+            } else {
+              const halfH = Math.floor(outH / 2);
+              drawCoverInRect(assets.beforeImg, 0, 0, outW, halfH - 2, zoom);
+              drawCoverInRect(assets.afterImg, 0, halfH + 2, outW, outH - halfH - 2, zoom);
+
+              ctx.fillStyle = '#d4af7a';
+              ctx.fillRect(0, halfH - 2, outW, 4);
+
+              ctx.fillStyle = 'rgba(11, 13, 16, 0.82)';
+              ctx.beginPath();
+              ctx.roundRect(24, 24, 184, 34, 17);
+              ctx.fill();
+              ctx.fillStyle = '#f4f2ed';
+              ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+              ctx.fillText('BEFORE · ORIGINAL', 42, 45);
+
+              ctx.fillStyle = '#d4af7a';
+              ctx.beginPath();
+              ctx.roundRect(24, halfH + 24, 270, 34, 17);
+              ctx.fill();
+              ctx.fillStyle = '#0b0d10';
+              ctx.font = '700 12px -apple-system, BlinkMacSystemFont, sans-serif';
+              const afterBadge = `AFTER · ${roomMeta.styleLabel.toUpperCase()}`.slice(0, 32);
+              ctx.fillText(afterBadge, 40, halfH + 45);
+            }
+
+            drawBrandingOverlay(
+              `BEFORE & AFTER STAGING · SPACE ${rIdx + 1}/${preparedRooms.length}`,
+              `${propertyTitle} — ${roomMeta.name}`
             );
-          }
 
-          drawBrandingOverlay(
-            `VIRTUAL STAGING · ${roomMeta.styleLabel.toUpperCase()}`,
-            `${propertyTitle} — ${roomMeta.name}`
-          );
+            let fadeAlpha = 0;
+            if (p < 0.1) fadeAlpha = 1 - p / 0.1;
+            else if (p > 0.88) fadeAlpha = (p - 0.88) / 0.12;
+            if (fadeAlpha > 0) {
+              ctx.fillStyle = `rgba(9, 11, 15, ${fadeAlpha})`;
+              ctx.fillRect(0, 0, outW, outH);
+            }
 
-          let fadeAlpha = 0;
-          if (p < 0.06) fadeAlpha = 1 - p / 0.06;
-          else if (p > 0.94) fadeAlpha = (p - 0.94) / 0.06;
-          if (fadeAlpha > 0) {
-            ctx.fillStyle = `rgba(9, 11, 15, ${fadeAlpha})`;
-            ctx.fillRect(0, 0, outW, outH);
-          }
+            drawForegroundOverlays(performance.now() - recordingWallStart);
 
-          if (p < 1) setTimeout(tick, 16);
-          else resolveRoom();
-        };
-        tick();
-      });
-      cumulativeMs += showcaseMs;
+            if (p < 1) setTimeout(tickPhase1, 16);
+            else resolvePhase1();
+          };
+          tickPhase1();
+        });
+        cumulativeMs += sideBySideMs;
+      }
+
+      // Phase 2B: Real 360° Rotation (ONLY if real 360° uploaded) OR Authentic Staged Spatial Glide
+      if (showcaseMs > 0) {
+        const isReal360 = Boolean(assets.scene360 && renderer);
+        setRecordingStatus(
+          `${progressPrefix}${roomMeta.name} (${rIdx + 1}/${preparedRooms.length}) — ${
+            isReal360 ? 'Original 360° Tour...' : 'Staged Spatial Glide...'
+          }`
+        );
+        const roomStart = performance.now();
+        await new Promise<void>((resolveRoom) => {
+          const tick = () => {
+            const elapsed = performance.now() - roomStart;
+            const p = Math.min(1, elapsed / showcaseMs);
+
+            setRecordingProgress(
+              Math.min(99, Math.round(((cumulativeMs + elapsed) / grandTotalMs) * 100))
+            );
+
+            const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
+
+            if (isReal360 && assets.scene360 && renderer) {
+              const gentleProgress = 0.82 * p + 0.18 * ease;
+              const yaw = -Math.PI / 2 - gentleProgress * Math.PI * 2;
+              camera360.lookAt(Math.cos(yaw), 0, Math.sin(yaw));
+              renderer.render(assets.scene360, camera360);
+              ctx.drawImage(renderer.domElement, 0, 0, outW, outH);
+
+              const degrees = Math.round(gentleProgress * 360);
+              ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
+              ctx.beginPath();
+              ctx.roundRect(24, 24, 245, 34, 17);
+              ctx.fill();
+              ctx.fillStyle = '#d4af7a';
+              ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+              ctx.fillText(
+                `360° VIEW · ${degrees}°  (${rIdx + 1}/${preparedRooms.length})`,
+                40,
+                45
+              );
+            } else {
+              // Strictly within the real staged photograph — smooth slow cinema push-in & pan
+              ctx.fillStyle = '#090b0f';
+              ctx.fillRect(0, 0, outW, outH);
+              const zoom = 1.06 + ease * 0.1;
+              const panX = Math.sin(p * Math.PI) * 0.75 * (rIdx % 2 === 0 ? 1 : -1);
+              const panY = Math.sin(p * Math.PI) * -0.15;
+              drawCoverInRect(assets.afterImg, 0, 0, outW, outH, zoom, panX, panY);
+
+              ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
+              ctx.beginPath();
+              ctx.roundRect(24, 24, 255, 34, 17);
+              ctx.fill();
+              ctx.fillStyle = '#d4af7a';
+              ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+              ctx.fillText(
+                `STAGED WALKTHROUGH (${rIdx + 1}/${preparedRooms.length})`,
+                40,
+                45
+              );
+            }
+
+            drawBrandingOverlay(
+              `VIRTUAL STAGING · ${roomMeta.styleLabel.toUpperCase()}`,
+              `${propertyTitle} — ${roomMeta.name}`
+            );
+
+            let fadeAlpha = 0;
+            if (p < 0.06) fadeAlpha = 1 - p / 0.06;
+            else if (p > 0.94) fadeAlpha = (p - 0.94) / 0.06;
+            if (fadeAlpha > 0) {
+              ctx.fillStyle = `rgba(9, 11, 15, ${fadeAlpha})`;
+              ctx.fillRect(0, 0, outW, outH);
+            }
+
+            drawForegroundOverlays(performance.now() - recordingWallStart);
+
+            if (p < 1) setTimeout(tick, 16);
+            else resolveRoom();
+          };
+          tick();
+        });
+        cumulativeMs += showcaseMs;
+      }
     }
 
-    // ── SECTION 3: FACILITIES & EXTERIOR FINALE ──
+    // ── SECTION 3: SELECTED FACILITIES & EXTERIOR FINALE ──
     for (let fIdx = 0; fIdx < loadedFacilities.length; fIdx++) {
       const fac = loadedFacilities[fIdx];
       setRecordingStatus(
@@ -945,6 +1390,8 @@ export default function VideoMockupStudio({
             ctx.fillRect(0, 0, outW, outH);
           }
 
+          drawForegroundOverlays(performance.now() - recordingWallStart);
+
           if (p < 1) setTimeout(tickFac, 16);
           else resolveFac();
         };
@@ -972,7 +1419,12 @@ export default function VideoMockupStudio({
     });
     if (renderer) renderer.dispose();
 
-    return { videoBlobUrl, hasNarration: hasAudio };
+    return {
+      videoBlobUrl,
+      hasNarration: hasAudio,
+      hasAvatar: Boolean(avatarImg),
+      voiceLabel: activeVoiceLabel,
+    };
   };
 
   const handleRecordCurrentRoom = async (roomToRecord: RoomPhoto = activeRoom) => {
@@ -986,22 +1438,30 @@ export default function VideoMockupStudio({
 
     try {
       const media = getRoomActiveMedia(roomToRecord);
-      const { videoBlobUrl, hasNarration } = await recordWalkthroughSequence({
-        targetRooms: [roomToRecord],
-        showFloorPlan: false,
-        showFacilities: false,
-        progressPrefix: '',
-      });
+      const { videoBlobUrl, hasNarration, hasAvatar, voiceLabel } =
+        await recordWalkthroughSequence({
+          targetRooms: [roomToRecord],
+          showFloorPlan: includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl),
+          showBeforeAfter: includeBeforeAfter,
+          showRoomShowcase: includeRoomShowcase,
+          selectedFacilities: includeFacilitiesFinale ? checkedFacilities : [],
+          progressPrefix: '',
+        });
+
+      const tags: string[] = [];
+      if (hasNarration && voiceLabel) tags.push(voiceLabel);
+      if (hasAvatar) tags.push('Avatar');
+
       const newVid: VideoMockup = {
         id: `loc360-${Date.now()}`,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         variantId: media.styleLabel,
-        title: `Before/After + Walkthrough · ${roomToRecord.name}${
-          hasNarration ? ' (Voiced)' : ''
-        }`,
+        title: `${roomToRecord.name}${tags.length > 0 ? ` · ${tags.join(' + ')}` : ''}`,
         motionPresetId: 'inside-360',
         videoUrl: videoBlobUrl,
         hasNarration,
+        hasAvatar,
+        voiceLabel,
         source: 'instant-3d-reel',
         aspectRatio,
       };
@@ -1017,36 +1477,43 @@ export default function VideoMockupStudio({
   };
 
   const handleRecordAllRooms = async () => {
-    if (checkedTourRooms.length === 0) {
-      setErrorMsg('Tick at least one room with an uploaded photo to compile All Rooms Tour.');
-      return;
-    }
     setErrorMsg(null);
     setIsRecording(true);
     setRecordingProgress(0);
     setTourScope('all-rooms');
 
     try {
-      const { videoBlobUrl, hasNarration } = await recordWalkthroughSequence({
-        targetRooms: checkedTourRooms,
-        showFloorPlan: includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl),
-        showFacilities: includeFacilitiesFinale && facilities.length > 0,
-        progressPrefix: '[All Rooms Tour] ',
-      });
+      const { videoBlobUrl, hasNarration, hasAvatar, voiceLabel } =
+        await recordWalkthroughSequence({
+          targetRooms: checkedTourRooms,
+          showFloorPlan: includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl),
+          showBeforeAfter: includeBeforeAfter,
+          showRoomShowcase: includeRoomShowcase,
+          selectedFacilities: includeFacilitiesFinale ? checkedFacilities : [],
+          progressPrefix: '[All Rooms Tour] ',
+        });
+
       const parts: string[] = [];
       if (includeFloorPlanSlide && listing.floorPlanImageUrl) parts.push('Floor Plan');
-      parts.push(`${checkedTourRooms.length} Spaces`);
-      if (includeFacilitiesFinale && facilities.length > 0) parts.push('Facilities');
-      if (hasNarration) parts.push(`${voiceName} Voice`);
+      if (checkedTourRooms.length > 0 && (includeBeforeAfter || includeRoomShowcase)) {
+        parts.push(`${checkedTourRooms.length} Spaces`);
+      }
+      if (includeFacilitiesFinale && checkedFacilities.length > 0) {
+        parts.push(`${checkedFacilities.length} Facilities`);
+      }
+      if (hasNarration && voiceLabel) parts.push(voiceLabel);
+      if (hasAvatar) parts.push('Avatar');
 
       const newVid: VideoMockup = {
         id: `combined360-${Date.now()}`,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         variantId: 'All Rooms Tour',
-        title: `All Rooms Tour (${parts.join(' + ')})`,
+        title: `Tour (${parts.join(' + ')})`,
         motionPresetId: 'inside-360',
         videoUrl: videoBlobUrl,
         hasNarration,
+        hasAvatar,
+        voiceLabel,
         source: 'instant-3d-reel',
         aspectRatio,
       };
@@ -1113,8 +1580,7 @@ export default function VideoMockupStudio({
         if (pollData.done) {
           if (pollData.error) throw new Error(pollData.error);
           if (pollData.videoDataUrl) {
-            const presetName =
-              VIDEO_MOTION_PRESETS[1]?.name || 'Veo Walkthrough';
+            const presetName = VIDEO_MOTION_PRESETS[1]?.name || 'Veo Walkthrough';
             const newVid: VideoMockup = {
               id: `vid-${Date.now()}`,
               createdAt: new Date().toLocaleTimeString([], {
@@ -1148,38 +1614,44 @@ export default function VideoMockupStudio({
     isVeoGenerating ||
     isRecording ||
     isSuggestingScript ||
-    isGeneratingVoice;
+    isGeneratingVoice ||
+    isMicRecording;
+
+  const activeVoiceSummary =
+    narrationSource === 'my-voice' && activeCustomVoice
+      ? `My Voice (${activeCustomVoice.label})`
+      : narrationSource === 'ai-voice' && narrationScript.trim()
+        ? `${voiceName} AI Voice`
+        : null;
+
+  const hasAnySelectedContent =
+    (includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl)) ||
+    ((tourScope === 'all-rooms'
+      ? checkedTourRooms.length > 0
+      : Boolean(activeRoom.originalImageUrl)) &&
+      (includeBeforeAfter || includeRoomShowcase)) ||
+    (includeFacilitiesFinale && checkedFacilities.length > 0);
 
   return (
     <div className="grid h-full grid-cols-1 lg:grid-cols-12 gap-4">
-      {/* Left Video & Voice Narration Controls (5 cols) */}
+      {/* Left Video, Voice & Talking Avatar Controls (5 cols) */}
       <div className="lg:col-span-5 space-y-3 rounded-2xl border border-white/10 bg-[#12151b] p-4 max-h-[calc(100vh-140px)] overflow-y-auto">
         <div className="flex items-center gap-2.5 border-b border-white/8 pb-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[#d4af7a]/15 text-[#d4af7a]">
             <Clapperboard className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-white">Walkthrough &amp; AI Voiceover Studio</h3>
+            <h3 className="text-sm font-semibold text-white">
+              Video, Voice &amp; Talking Avatar Studio
+            </h3>
             <p className="text-[11px] text-neutral-400">
-              Floor Plan → Before/After + Real Staged Glide (or Original 360°) → Facilities
+              Pick items to show · Add your own voice or AI · Optional talking avatar
             </p>
           </div>
         </div>
 
         {/* Walkthrough Tour Scope */}
         <div className="grid grid-cols-2 gap-2">
-          <button
-            type="button"
-            onClick={() => setTourScope('single-room')}
-            className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 px-3 text-xs font-semibold transition ${
-              tourScope === 'single-room'
-                ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-            }`}
-          >
-            <Compass className="h-3.5 w-3.5" />
-            Current Room Tour
-          </button>
           <button
             type="button"
             onClick={() => setTourScope('all-rooms')}
@@ -1192,50 +1664,467 @@ export default function VideoMockupStudio({
             <Building2 className="h-3.5 w-3.5" />
             All Rooms Tour
           </button>
+          <button
+            type="button"
+            onClick={() => setTourScope('single-room')}
+            className={`flex items-center justify-center gap-1.5 rounded-xl border py-2 px-3 text-xs font-semibold transition ${
+              tourScope === 'single-room'
+                ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+            }`}
+          >
+            <Compass className="h-3.5 w-3.5" />
+            Current Room Only
+          </button>
         </div>
 
-        {/* ── AI VOICE NARRATION STUDIO ── */}
-        <div className="rounded-xl border border-[#d4af7a]/30 bg-[#161a24] p-3 space-y-2.5">
+        {/* ── 1. SELECT VIDEO ITEMS & SEQUENCE ── */}
+        <div className="rounded-xl border border-white/10 bg-[#0b0d10]/85 p-3 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
-            <label className="flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
-              <input
-                type="checkbox"
-                checked={enableNarration}
-                onChange={(e) => setEnableNarration(e.target.checked)}
-                className="accent-[#d4af7a]"
-              />
-              <Mic className="h-3.5 w-3.5 text-[#d4af7a]" />
-              <span>AI Voiceover Narration</span>
-            </label>
-
-            <div className="flex items-center rounded-lg border border-white/10 bg-[#0b0d10] p-0.5 text-[11px]">
+            <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <MapPin className="h-3.5 w-3.5 text-[#d4af7a]" />
+              Select Items to Include in Video
+            </span>
+            {tourScope === 'all-rooms' && (
               <button
                 type="button"
-                onClick={() => setVoiceGender('female')}
-                className={`rounded-md px-2.5 py-0.5 font-medium transition ${
-                  voiceGender === 'female'
+                onClick={onAutoSortRoomsForTour}
+                className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-0.5 text-[10px] font-medium text-neutral-200 hover:bg-[#d4af7a]/20 hover:text-[#eed4aa] transition"
+              >
+                <ArrowUpDown className="h-3 w-3" />
+                Auto-Order
+              </button>
+            )}
+          </div>
+
+          {/* Per-Room Display Mode Checkboxes */}
+          <div className="grid grid-cols-2 gap-1.5">
+            <label className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#141820] px-2.5 py-1.5 text-[11px] text-neutral-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeBeforeAfter}
+                onChange={(e) => setIncludeBeforeAfter(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <span>Before &amp; After Split</span>
+            </label>
+            <label className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#141820] px-2.5 py-1.5 text-[11px] text-neutral-200 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={includeRoomShowcase}
+                onChange={(e) => setIncludeRoomShowcase(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <span>360° / Staged Glide</span>
+            </label>
+          </div>
+
+          {/* Floor Plan Toggle */}
+          <label
+            className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] ${
+              listing.floorPlanImageUrl
+                ? 'border-[#d4af7a]/30 bg-[#141820] text-neutral-200 cursor-pointer'
+                : 'border-white/5 bg-[#11141b]/50 text-neutral-500'
+            }`}
+          >
+            <span className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                disabled={!listing.floorPlanImageUrl}
+                checked={Boolean(listing.floorPlanImageUrl && includeFloorPlanSlide)}
+                onChange={(e) => setIncludeFloorPlanSlide(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <FileSpreadsheet className="h-3.5 w-3.5 text-[#d4af7a]" />
+              <span>Floor Plan Intro</span>
+            </span>
+            <span className="text-[10px] text-neutral-400">
+              {listing.floorPlanImageUrl ? 'Uploaded' : 'Upload in left sidebar'}
+            </span>
+          </label>
+
+          {/* Rooms / Spaces Individual Checklist */}
+          <div className="space-y-1">
+            <div className="text-[10px] font-medium text-neutral-400 px-0.5">
+              {tourScope === 'all-rooms'
+                ? `Rooms & Spaces (${checkedTourRooms.length}/${roomsWithPhotos.length} selected)`
+                : `Active Space (${activeRoom.name})`}
+            </div>
+            <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
+              {allRooms.map((room, idx) => {
+                const hasPhoto = Boolean(room.originalImageUrl);
+                const media = getRoomActiveMedia(room);
+                const included = hasPhoto && room.includeInTour !== false;
+
+                return (
+                  <div
+                    key={room.id}
+                    className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 transition ${
+                      !hasPhoto
+                        ? 'border-dashed border-white/8 opacity-50'
+                        : room.id === activeRoom.id && tourScope === 'single-room'
+                          ? 'border-[#d4af7a]/50 bg-[#1a1f2b]'
+                          : 'border-white/6 bg-[#141820]/80'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      {tourScope === 'all-rooms' && (
+                        <input
+                          type="checkbox"
+                          disabled={!hasPhoto}
+                          checked={included}
+                          onChange={(e) => onToggleRoomInTour(room.id, e.target.checked)}
+                          className="accent-[#d4af7a] shrink-0"
+                        />
+                      )}
+                      <div
+                        onClick={() => {
+                          if (hasPhoto) onSelectRoom(room.id);
+                        }}
+                        className="min-w-0 cursor-pointer"
+                      >
+                        <div className="text-[11px] font-medium text-neutral-200 truncate">
+                          {room.name}
+                        </div>
+                        <div className="text-[10px] text-neutral-400 truncate">
+                          {!hasPhoto
+                            ? 'No photo uploaded'
+                            : media.original360Url
+                              ? 'Has Real 360° Photo'
+                              : media.isStaged
+                                ? `Staged: ${media.styleLabel}`
+                                : 'Original Photo'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {hasPhoto && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        {media.original360Url && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
+                            <CheckCircle2 className="h-2.5 w-2.5" />
+                            360°
+                          </span>
+                        )}
+                        {tourScope === 'all-rooms' ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => onReorderRoom(room.id, 'up')}
+                              className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === allRooms.length - 1}
+                              onClick={() => onReorderRoom(room.id, 'down')}
+                              className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleRecordCurrentRoom(room)}
+                            className="inline-flex items-center gap-1 rounded-md bg-[#d4af7a]/20 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a] hover:text-[#0b0d10]"
+                          >
+                            <Play className="h-2.5 w-2.5" />
+                            Record
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Facilities Master + Individual Selection */}
+          <div
+            className={`rounded-lg border p-2 space-y-1.5 ${
+              facilities.length > 0
+                ? 'border-[#d4af7a]/30 bg-[#141820]'
+                : 'border-white/5 bg-[#11141b]/50'
+            }`}
+          >
+            <label
+              className={`flex items-center justify-between text-[11px] ${
+                facilities.length > 0 ? 'text-neutral-200 cursor-pointer' : 'text-neutral-500'
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  disabled={facilities.length === 0}
+                  checked={facilities.length > 0 && includeFacilitiesFinale}
+                  onChange={(e) => setIncludeFacilitiesFinale(e.target.checked)}
+                  className="accent-[#d4af7a]"
+                />
+                <Trees className="h-3.5 w-3.5 text-[#d4af7a]" />
+                <span>Facilities &amp; Exterior</span>
+              </span>
+              <span className="text-[10px] text-neutral-400">
+                {facilities.length > 0
+                  ? `${checkedFacilities.length}/${facilities.length} selected`
+                  : 'Upload in left sidebar'}
+              </span>
+            </label>
+
+            {facilities.length > 0 && includeFacilitiesFinale && (
+              <div className="space-y-1 pl-5 max-h-24 overflow-y-auto">
+                {facilities.map((fac) => (
+                  <label
+                    key={fac.id}
+                    className="flex items-center gap-2 text-[11px] text-neutral-300 cursor-pointer hover:text-white"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={fac.includeInTour !== false}
+                      onChange={(e) => onToggleFacilityInTour(fac.id, e.target.checked)}
+                      className="accent-[#d4af7a]"
+                    />
+                    <img
+                      src={fac.imageUrl}
+                      alt={fac.name}
+                      className="h-5 w-7 rounded object-cover border border-white/10 shrink-0"
+                    />
+                    <span className="truncate">{fac.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* ── 2. VOICE & NARRATIVE STUDIO (MY VOICE + LABEL OR AI VOICE) ── */}
+        <div className="rounded-xl border border-[#d4af7a]/30 bg-[#161a24] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
+              <Mic className="h-3.5 w-3.5 text-[#d4af7a]" />
+              Voice &amp; Narrative
+            </span>
+
+            {/* Voice Mode Tabs */}
+            <div className="flex items-center rounded-lg border border-white/10 bg-[#0b0d10] p-0.5 text-[10px]">
+              <button
+                type="button"
+                onClick={() => setNarrationSource('my-voice')}
+                className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                  narrationSource === 'my-voice'
                     ? 'bg-[#d4af7a] text-[#0b0d10]'
                     : 'text-neutral-400 hover:text-white'
                 }`}
               >
-                Female
+                My Voice
               </button>
               <button
                 type="button"
-                onClick={() => setVoiceGender('male')}
-                className={`rounded-md px-2.5 py-0.5 font-medium transition ${
-                  voiceGender === 'male'
+                onClick={() => setNarrationSource('ai-voice')}
+                className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                  narrationSource === 'ai-voice'
                     ? 'bg-[#d4af7a] text-[#0b0d10]'
                     : 'text-neutral-400 hover:text-white'
                 }`}
               >
-                Male
+                AI Voice
+              </button>
+              <button
+                type="button"
+                onClick={() => setNarrationSource('none')}
+                className={`rounded-md px-2 py-0.5 font-semibold transition ${
+                  narrationSource === 'none'
+                    ? 'bg-white/20 text-white'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                Silent
               </button>
             </div>
           </div>
 
-          {enableNarration && (
-            <>
+          {/* MY VOICE RECORDER / UPLOADER + LABELING */}
+          {narrationSource === 'my-voice' && (
+            <div className="space-y-2 rounded-lg border border-white/10 bg-[#0b0d10]/80 p-2.5">
+              <div>
+                <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+                  Voice Label (shown on track &amp; avatar badge)
+                </label>
+                <input
+                  type="text"
+                  value={customVoiceLabelDraft}
+                  onChange={(e) => setCustomVoiceLabelDraft(e.target.value)}
+                  placeholder="e.g. Giselle – Condo Pitch / English Walkthrough"
+                  className="w-full rounded-lg border border-white/12 bg-[#12151b] px-2.5 py-1.5 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-1.5">
+                {!isMicRecording ? (
+                  <button
+                    type="button"
+                    disabled={isRecording || isVeoGenerating}
+                    onClick={handleStartMicRecording}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-400/40 bg-rose-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-rose-200 hover:bg-rose-500/25 disabled:opacity-50 transition"
+                  >
+                    <Mic className="h-3.5 w-3.5 text-rose-400" />
+                    Record My Voice
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleStopMicRecording}
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-rose-500 px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-rose-400 transition animate-pulse"
+                  >
+                    <Square className="h-3 w-3 fill-white" />
+                    Stop ({formatDuration(micElapsedSec)})
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isMicRecording || isRecording}
+                  onClick={() => voiceFileInputRef.current?.click()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-white/15 bg-white/8 px-2.5 py-1.5 text-[11px] font-medium text-neutral-200 hover:border-[#d4af7a] hover:text-white disabled:opacity-50 transition"
+                >
+                  <Upload className="h-3.5 w-3.5 text-[#d4af7a]" />
+                  Upload Voice File
+                </button>
+                <input
+                  ref={voiceFileInputRef}
+                  type="file"
+                  accept="audio/*,.mp3,.wav,.m4a,.webm,.ogg"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleUploadCustomVoiceFile(f);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+
+              {/* Live Mic Level Meter while recording */}
+              {isMicRecording && (
+                <div className="space-y-1">
+                  <div className="flex items-center justify-between text-[10px] text-rose-300">
+                    <span>Recording live — read your script below as a teleprompter</span>
+                    <span>{formatDuration(micElapsedSec)}</span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+                    <div
+                      className="h-full bg-rose-400 transition-all duration-75"
+                      style={{ width: `${Math.max(6, Math.round(micLevel * 100))}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {/* Saved Labeled Custom Voices */}
+              {customVoices.length > 0 ? (
+                <div className="space-y-1.5 pt-1">
+                  <div className="text-[10px] font-medium text-neutral-400">
+                    Saved Labeled Voices ({customVoices.length}) — click to select or rename
+                  </div>
+                  <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                    {customVoices.map((track) => {
+                      const isActive = activeCustomVoice?.id === track.id;
+                      return (
+                        <div
+                          key={track.id}
+                          onClick={() => setActiveCustomVoiceId(track.id)}
+                          className={`rounded-lg border p-2 space-y-1.5 cursor-pointer transition ${
+                            isActive
+                              ? 'border-[#d4af7a] bg-[#d4af7a]/10'
+                              : 'border-white/10 bg-[#141820] hover:border-white/25'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="radio"
+                              checked={isActive}
+                              onChange={() => setActiveCustomVoiceId(track.id)}
+                              className="accent-[#d4af7a] shrink-0"
+                            />
+                            <input
+                              type="text"
+                              value={track.label}
+                              onClick={(e) => e.stopPropagation()}
+                              onChange={(e) =>
+                                handleRenameCustomVoice(track.id, e.target.value)
+                              }
+                              className="flex-1 min-w-0 bg-transparent text-[11px] font-semibold text-white border-b border-transparent focus:border-[#d4af7a] focus:outline-none"
+                              title="Click to rename voice label"
+                            />
+                            <span className="text-[9px] rounded bg-white/10 px-1.5 py-0.5 text-neutral-300 shrink-0">
+                              {track.source === 'recorded' ? 'Mic' : 'File'} ·{' '}
+                              {formatDuration(track.durationSec)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleDeleteCustomVoice(track.id);
+                              }}
+                              className="text-neutral-400 hover:text-rose-400 p-0.5"
+                              title="Remove voice track"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+                          <audio
+                            src={track.audioUrl}
+                            controls
+                            onClick={(e) => e.stopPropagation()}
+                            className="h-7 w-full"
+                          />
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[10px] text-neutral-400">
+                  Record directly with your mic or upload an MP3/WAV/M4A voiceover (100% free, no API credits needed).
+                </p>
+              )}
+            </div>
+          )}
+
+          {/* AI VOICE CONTROLS (GEMINI TTS) */}
+          {narrationSource === 'ai-voice' && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[10px] text-neutral-400">Gemini AI Voice Gender</span>
+                <div className="flex items-center rounded-lg border border-white/10 bg-[#0b0d10] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setVoiceGender('female')}
+                    className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                      voiceGender === 'female'
+                        ? 'bg-[#d4af7a] text-[#0b0d10]'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Female
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setVoiceGender('male')}
+                    className={`rounded-md px-2.5 py-0.5 font-medium transition ${
+                      voiceGender === 'male'
+                        ? 'bg-[#d4af7a] text-[#0b0d10]'
+                        : 'text-neutral-400 hover:text-white'
+                    }`}
+                  >
+                    Male
+                  </button>
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[10px] font-medium text-neutral-400 mb-1">
@@ -1271,60 +2160,86 @@ export default function VideoMockupStudio({
                   </select>
                 </div>
               </div>
+            </div>
+          )}
 
-              <div className="flex items-center gap-1.5">
-                <input
-                  type="text"
-                  value={listing.address}
-                  onChange={(e) => onChangeAddress(e.target.value)}
-                  placeholder="Property Address (e.g. 18 Marina Blvd / Tampines St 61)"
-                  className="flex-1 rounded-lg border border-white/10 bg-[#0b0d10] px-2.5 py-1.5 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
-                />
+          {/* NARRATIVE SCRIPT EDITOR (TYPE OWN OR AUTO-DRAFT FREE OR AI SUGGEST) */}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-1.5 flex-wrap">
+              <span className="text-[10px] font-medium text-neutral-300">
+                {narrationSource === 'my-voice'
+                  ? 'Narrative Script (Teleprompter & Captions)'
+                  : 'Narrative Script (Type Own or AI Generate)'}
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={handleAutoDraftFreeScript}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/8 px-2 py-0.5 text-[10px] font-medium text-neutral-200 hover:border-[#d4af7a] hover:text-white disabled:opacity-50 transition"
+                >
+                  <Wand2 className="h-2.5 w-2.5 text-[#d4af7a]" />
+                  Auto-Draft Free
+                </button>
                 <button
                   type="button"
                   disabled={isBusy}
                   onClick={handleSuggestNarratives}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#d4af7a]/45 bg-[#d4af7a]/15 px-2.5 py-1.5 text-[11px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a]/25 disabled:opacity-50 shrink-0 transition"
+                  className="inline-flex items-center gap-1 rounded-md border border-[#d4af7a]/45 bg-[#d4af7a]/15 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a]/25 disabled:opacity-50 transition"
                 >
                   {isSuggestingScript ? (
-                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <Loader2 className="h-2.5 w-2.5 animate-spin" />
                   ) : (
-                    <Sparkles className="h-3 w-3 text-[#d4af7a]" />
+                    <Sparkles className="h-2.5 w-2.5 text-[#d4af7a]" />
                   )}
-                  Suggest Script (AI)
+                  AI Suggest
                 </button>
               </div>
+            </div>
 
-              {suggestedScripts.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {suggestedScripts.map((sug) => {
-                    const isActiveScript = narrationScript.trim() === sug.script.trim();
-                    return (
-                      <button
-                        key={sug.id}
-                        type="button"
-                        onClick={() => setNarrationScript(sug.script)}
-                        className={`rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition ${
-                          isActiveScript
-                            ? 'border-[#d4af7a] bg-[#d4af7a] text-[#0b0d10]'
-                            : 'border-white/12 bg-[#0b0d10] text-neutral-300 hover:border-[#d4af7a]/50 hover:text-white'
-                        }`}
-                      >
-                        {sug.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+            <input
+              type="text"
+              value={listing.address}
+              onChange={(e) => onChangeAddress(e.target.value)}
+              placeholder="Property Address (used for script draft & AI suggestions)"
+              className="w-full rounded-lg border border-white/10 bg-[#0b0d10] px-2.5 py-1.5 text-[11px] text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none"
+            />
 
-              <textarea
-                rows={3}
-                value={narrationScript}
-                onChange={(e) => setNarrationScript(e.target.value)}
-                placeholder="Click 'Suggest Script (AI)' for address-tailored voiceover options, or type your own custom property narration here..."
-                className="w-full resize-none rounded-lg border border-white/10 bg-[#0b0d10] p-2 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none leading-relaxed"
-              />
+            {suggestedScripts.length > 0 && (
+              <div className="flex flex-wrap gap-1.5">
+                {suggestedScripts.map((sug) => {
+                  const isActiveScript = narrationScript.trim() === sug.script.trim();
+                  return (
+                    <button
+                      key={sug.id}
+                      type="button"
+                      onClick={() => setNarrationScript(sug.script)}
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-medium transition ${
+                        isActiveScript
+                          ? 'border-[#d4af7a] bg-[#d4af7a] text-[#0b0d10]'
+                          : 'border-white/12 bg-[#0b0d10] text-neutral-300 hover:border-[#d4af7a]/50 hover:text-white'
+                      }`}
+                    >
+                      {sug.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
+            <textarea
+              rows={3}
+              value={narrationScript}
+              onChange={(e) => setNarrationScript(e.target.value)}
+              placeholder="Type your own narrative script, click 'Auto-Draft Free' for an instant script, or 'AI Suggest'..."
+              className={`w-full resize-none rounded-lg border p-2 text-xs text-white placeholder:text-neutral-500 focus:outline-none leading-relaxed ${
+                isMicRecording
+                  ? 'border-rose-400/70 bg-rose-950/20'
+                  : 'border-white/10 bg-[#0b0d10] focus:border-[#d4af7a]'
+              }`}
+            />
+
+            {narrationSource === 'ai-voice' && (
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
@@ -1340,7 +2255,7 @@ export default function VideoMockupStudio({
                   ) : (
                     <>
                       <Volume2 className="h-3.5 w-3.5 text-[#d4af7a]" />
-                      Preview {voiceName} Voice
+                      Preview {voiceName} AI Voice
                     </>
                   )}
                 </button>
@@ -1349,242 +2264,215 @@ export default function VideoMockupStudio({
                   <audio
                     src={narrationAudioUrl}
                     controls
-                    className="h-7 flex-1 min-w-[160px]"
+                    className="h-7 flex-1 min-w-[150px]"
                   />
                 )}
               </div>
-            </>
+            )}
+          </div>
+        </div>
+
+        {/* ── 3. TALKING AVATAR PRESENTER (WITH OR WITHOUT AVATAR) ── */}
+        <div className="rounded-xl border border-white/10 bg-[#161a24] p-3 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <label className="flex items-center gap-2 text-xs font-semibold text-white cursor-pointer">
+              <input
+                type="checkbox"
+                checked={enableAvatar}
+                onChange={(e) => setEnableAvatar(e.target.checked)}
+                className="accent-[#d4af7a]"
+              />
+              <UserCircle2 className="h-3.5 w-3.5 text-[#d4af7a]" />
+              <span>Talking Avatar Presenter</span>
+            </label>
+            <span className="text-[10px] text-neutral-400">
+              {enableAvatar ? 'Synced to Voice' : 'Off (No Avatar)'}
+            </span>
+          </div>
+
+          {enableAvatar && (
+            <div className="space-y-2.5">
+              {/* Avatar Picker Grid (Default Studio Agents + Upload Own Photo) */}
+              <div className="grid grid-cols-4 gap-1.5">
+                {avatarOptions.map((av) => {
+                  const active = selectedAvatar?.id === av.id;
+                  return (
+                    <button
+                      key={av.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedAvatarId(av.id);
+                        setAvatarPresenterLabel(av.name);
+                      }}
+                      className={`group flex flex-col items-center gap-1 rounded-lg border p-1.5 transition ${
+                        active
+                          ? 'border-[#d4af7a] bg-[#d4af7a]/15'
+                          : 'border-white/10 bg-[#0b0d10] hover:border-white/25'
+                      }`}
+                    >
+                      <img
+                        src={av.imageUrl}
+                        alt={av.name}
+                        className="h-11 w-11 rounded-full object-cover border border-white/15"
+                      />
+                      <span className="text-[9px] font-medium text-neutral-200 truncate w-full text-center">
+                        {av.name.split(' ')[0]}
+                      </span>
+                    </button>
+                  );
+                })}
+
+                <button
+                  type="button"
+                  onClick={() => avatarFileInputRef.current?.click()}
+                  className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#d4af7a]/50 bg-[#0b0d10] p-1.5 text-[#eed4aa] hover:bg-[#d4af7a]/10 transition"
+                >
+                  <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[#d4af7a]/15">
+                    <Upload className="h-4 w-4 text-[#d4af7a]" />
+                  </div>
+                  <span className="text-[9px] font-semibold">My Photo</span>
+                </button>
+                <input
+                  ref={avatarFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) handleUploadCustomAvatar(f);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+
+              {/* Presenter Badge Label + Style & Position */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <div>
+                  <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+                    Presenter Name / Badge
+                  </label>
+                  <input
+                    type="text"
+                    value={avatarPresenterLabel}
+                    onChange={(e) => setAvatarPresenterLabel(e.target.value)}
+                    placeholder="e.g. Giselle · Property Advisor"
+                    className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-2.5 py-1.5 text-xs text-white focus:border-[#d4af7a] focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <div>
+                    <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+                      Frame
+                    </label>
+                    <select
+                      value={avatarFrameStyle}
+                      onChange={(e) =>
+                        setAvatarFrameStyle(e.target.value as AvatarFrameStyle)
+                      }
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-1.5 py-1.5 text-[11px] text-white focus:border-[#d4af7a] focus:outline-none"
+                    >
+                      <option value="circle">Circle</option>
+                      <option value="card">Card</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-medium text-neutral-400 mb-1">
+                      Corner
+                    </label>
+                    <select
+                      value={avatarPosition}
+                      onChange={(e) =>
+                        setAvatarPosition(e.target.value as AvatarPosition)
+                      }
+                      className="w-full rounded-lg border border-white/12 bg-[#0b0d10] px-1.5 py-1.5 text-[11px] text-white focus:border-[#d4af7a] focus:outline-none"
+                    >
+                      <option value="bottom-right">Right</option>
+                      <option value="bottom-left">Left</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
           )}
         </div>
 
-        {/* Camera Pace Control */}
-        <div>
-          <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
-            <Gauge className="h-3.5 w-3.5 text-[#d4af7a]" />
-            Walkthrough Pace
-          </label>
-          <div className="grid grid-cols-3 gap-1.5">
-            {SPIN_SPEED_OPTIONS.map((opt) => (
+        {/* Camera Pace & Format Controls */}
+        <div className="space-y-2">
+          <div>
+            <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
+              <Gauge className="h-3.5 w-3.5 text-[#d4af7a]" />
+              Walkthrough Pace
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {SPIN_SPEED_OPTIONS.map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setSpinSpeed(opt.id)}
+                  title={opt.desc}
+                  className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
+                    spinSpeed === opt.id
+                      ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                      : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
               <button
-                key={opt.id}
                 type="button"
-                onClick={() => setSpinSpeed(opt.id)}
-                title={opt.desc}
-                className={`rounded-xl border py-1.5 px-2 text-[11px] font-medium transition text-center ${
-                  spinSpeed === opt.id
+                onClick={() => setAspectRatio('16:9')}
+                className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
+                  aspectRatio === '16:9'
                     ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
                     : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
                 }`}
               >
-                {opt.label}
+                <Monitor className="h-3 w-3" />
+                16:9
               </button>
-            ))}
-          </div>
-        </div>
-
-        {/* COMPILATION SEQUENCE BUILDER */}
-        <div className="rounded-xl border border-white/8 bg-[#0b0d10]/80 p-3 space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold text-white flex items-center gap-1.5">
-              <MapPin className="h-3.5 w-3.5 text-[#d4af7a]" />
-              {tourScope === 'all-rooms'
-                ? `Compilation Sequence (${checkedTourRooms.length}/${roomsWithPhotos.length} spaces)`
-                : `Spaces & Toilets (${roomsWithPhotos.length} uploaded)`}
-            </span>
-            {tourScope === 'all-rooms' && (
               <button
                 type="button"
-                onClick={onAutoSortRoomsForTour}
-                className="inline-flex items-center gap-1 rounded-lg bg-white/8 px-2 py-0.5 text-[10px] font-medium text-neutral-200 hover:bg-[#d4af7a]/20 hover:text-[#eed4aa] transition"
+                onClick={() => setAspectRatio('9:16')}
+                className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
+                  aspectRatio === '9:16'
+                    ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
+                    : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
+                }`}
               >
-                <ArrowUpDown className="h-3 w-3" />
-                Auto-Order
+                <Smartphone className="h-3 w-3" />
+                9:16 Reels
               </button>
-            )}
-          </div>
+            </div>
 
-          {tourScope === 'all-rooms' && (
-            <label
-              className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                listing.floorPlanImageUrl
-                  ? 'border-[#d4af7a]/30 bg-[#141820] text-neutral-200 cursor-pointer'
-                  : 'border-white/5 bg-[#11141b]/50 text-neutral-500'
-              }`}
-            >
-              <span className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
+              <label className="flex items-center gap-1 text-[11px] text-neutral-300 cursor-pointer">
                 <input
                   type="checkbox"
-                  disabled={!listing.floorPlanImageUrl}
-                  checked={Boolean(listing.floorPlanImageUrl && includeFloorPlanSlide)}
-                  onChange={(e) => setIncludeFloorPlanSlide(e.target.checked)}
+                  checked={includeWatermark}
+                  onChange={(e) => setIncludeWatermark(e.target.checked)}
                   className="accent-[#d4af7a]"
                 />
-                <FileSpreadsheet className="h-3.5 w-3.5 text-[#d4af7a]" />
-                <span>1. Floor Plan Intro Card</span>
-              </span>
-              <span className="text-[10px] text-neutral-400">
-                {listing.floorPlanImageUrl ? 'Ready' : 'Not uploaded'}
-              </span>
-            </label>
-          )}
-
-          <div className="space-y-1.5 max-h-36 overflow-y-auto pr-0.5">
-            {allRooms.map((room, idx) => {
-              const hasPhoto = Boolean(room.originalImageUrl);
-              const media = getRoomActiveMedia(room);
-              const included = hasPhoto && room.includeInTour !== false;
-
-              return (
-                <div
-                  key={room.id}
-                  className={`flex items-center justify-between gap-2 rounded-lg border px-2 py-1.5 transition ${
-                    !hasPhoto
-                      ? 'border-dashed border-white/8 opacity-50'
-                      : room.id === activeRoom.id && tourScope === 'single-room'
-                        ? 'border-[#d4af7a]/50 bg-[#1a1f2b]'
-                        : 'border-white/6 bg-[#141820]/80'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 min-w-0">
-                    {tourScope === 'all-rooms' && (
-                      <input
-                        type="checkbox"
-                        disabled={!hasPhoto}
-                        checked={included}
-                        onChange={(e) => onToggleRoomInTour(room.id, e.target.checked)}
-                        className="accent-[#d4af7a] shrink-0"
-                      />
-                    )}
-                    <div
-                      onClick={() => {
-                        if (hasPhoto) onSelectRoom(room.id);
-                      }}
-                      className="min-w-0 cursor-pointer"
-                    >
-                      <div className="text-[11px] font-medium text-neutral-200 truncate">
-                        {room.name}
-                      </div>
-                      <div className="text-[10px] text-neutral-400 truncate">
-                        {!hasPhoto
-                          ? 'No photo uploaded yet'
-                          : media.original360Url
-                            ? `Before/After + Original 360°`
-                            : media.isStaged
-                              ? `Before/After (${media.styleLabel}) + Glide`
-                              : 'Original Photo + Glide'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {hasPhoto && (
-                    <div className="flex items-center gap-1 shrink-0">
-                      {media.original360Url && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
-                          <CheckCircle2 className="h-2.5 w-2.5" />
-                          360°
-                        </span>
-                      )}
-                      {tourScope === 'all-rooms' ? (
-                        <>
-                          <button
-                            type="button"
-                            disabled={idx === 0}
-                            onClick={() => onReorderRoom(room.id, 'up')}
-                            className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                          >
-                            <ArrowUp className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={idx === allRooms.length - 1}
-                            onClick={() => onReorderRoom(room.id, 'down')}
-                            className="rounded p-0.5 text-neutral-400 hover:bg-white/10 hover:text-white disabled:opacity-25"
-                          >
-                            <ArrowDown className="h-3 w-3" />
-                          </button>
-                        </>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          onClick={() => handleRecordCurrentRoom(room)}
-                          className="inline-flex items-center gap-1 rounded-md bg-[#d4af7a]/20 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a] hover:text-[#0b0d10]"
-                        >
-                          <Play className="h-2.5 w-2.5" />
-                          Record
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-
-          {tourScope === 'all-rooms' && (
-            <label
-              className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 text-[11px] ${
-                facilities.length > 0
-                  ? 'border-[#d4af7a]/30 bg-[#141820] text-neutral-200 cursor-pointer'
-                  : 'border-white/5 bg-[#11141b]/50 text-neutral-500'
-              }`}
-            >
-              <span className="flex items-center gap-2">
+                Titles
+              </label>
+              <label className="flex items-center gap-1 text-[11px] text-neutral-300 cursor-pointer">
                 <input
                   type="checkbox"
-                  disabled={facilities.length === 0}
-                  checked={facilities.length > 0 && includeFacilitiesFinale}
-                  onChange={(e) => setIncludeFacilitiesFinale(e.target.checked)}
+                  checked={includeSubtitles}
+                  onChange={(e) => setIncludeSubtitles(e.target.checked)}
                   className="accent-[#d4af7a]"
                 />
-                <Trees className="h-3.5 w-3.5 text-[#d4af7a]" />
-                <span>3. Facilities &amp; Exterior Finale</span>
-              </span>
-              <span className="text-[10px] text-neutral-400">
-                {facilities.length > 0 ? `${facilities.length} uploaded` : 'None uploaded'}
-              </span>
-            </label>
-          )}
-        </div>
-
-        {/* Aspect Ratio + Titles */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setAspectRatio('16:9')}
-              className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
-                aspectRatio === '16:9'
-                  ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                  : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Monitor className="h-3 w-3" />
-              16:9
-            </button>
-            <button
-              type="button"
-              onClick={() => setAspectRatio('9:16')}
-              className={`inline-flex items-center gap-1.5 rounded-lg border py-1.5 px-2.5 text-[11px] font-medium transition ${
-                aspectRatio === '9:16'
-                  ? 'border-[#d4af7a] bg-[#d4af7a]/15 text-[#eed4aa]'
-                  : 'border-white/10 bg-[#0b0d10] text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Smartphone className="h-3 w-3" />
-              9:16 Reels
-            </button>
+                <Captions className="h-3 w-3 text-[#d4af7a]" />
+                Captions
+              </label>
+            </div>
           </div>
-
-          <label className="flex items-center gap-1.5 text-[11px] text-neutral-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={includeWatermark}
-              onChange={(e) => setIncludeWatermark(e.target.checked)}
-              className="accent-[#d4af7a]"
-            />
-            Show Room Titles
-          </label>
         </div>
 
         {errorMsg && (
@@ -1603,26 +2491,30 @@ export default function VideoMockupStudio({
         )}
 
         {/* Primary Action Buttons */}
-        <div className="mt-auto space-y-2 pt-1">
+        <div className="space-y-2 pt-1">
           {tourScope === 'single-room' ? (
             <button
               type="button"
-              disabled={isBusy || !activeRoom.originalImageUrl}
+              disabled={isBusy || !hasAnySelectedContent}
               onClick={() => handleRecordCurrentRoom(activeRoom)}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#d4af7a] via-[#e5c799] to-[#c99e63] px-4 py-3 text-xs font-semibold text-[#0b0d10] shadow-lg hover:brightness-105 disabled:opacity-55 transition cursor-pointer"
             >
               <Compass className="h-4 w-4" />
-              Record Current Room{enableNarration && narrationScript.trim() ? ' + Voice' : ''}
+              Record Room Video
+              {activeVoiceSummary ? ` + ${activeVoiceSummary}` : ''}
+              {enableAvatar ? ' + Avatar' : ''}
             </button>
           ) : (
             <button
               type="button"
-              disabled={isBusy || checkedTourRooms.length === 0}
+              disabled={isBusy || !hasAnySelectedContent}
               onClick={handleRecordAllRooms}
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#d4af7a] via-[#e5c799] to-[#c99e63] px-4 py-3 text-xs font-semibold text-[#0b0d10] shadow-lg hover:brightness-105 disabled:opacity-55 transition cursor-pointer"
             >
               <Building2 className="h-4 w-4" />
-              Compile All Rooms Tour{enableNarration && narrationScript.trim() ? ' + Voiceover' : ''}
+              Compile Selected Video Tour
+              {activeVoiceSummary ? ` + Voice` : ''}
+              {enableAvatar ? ' + Avatar' : ''}
             </button>
           )}
 
@@ -1644,18 +2536,6 @@ export default function VideoMockupStudio({
           <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0b0d10] p-1">
             <button
               type="button"
-              onClick={() => setTourScope('single-room')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                tourScope === 'single-room'
-                  ? 'bg-[#d4af7a] text-[#0b0d10]'
-                  : 'text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Compass className="h-3.5 w-3.5" />
-              Current Room ({activeRoom.videos.length})
-            </button>
-            <button
-              type="button"
               onClick={() => setTourScope('all-rooms')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                 tourScope === 'all-rooms'
@@ -1666,6 +2546,18 @@ export default function VideoMockupStudio({
               <Building2 className="h-3.5 w-3.5" />
               All Rooms Tour ({combinedVideos.length})
             </button>
+            <button
+              type="button"
+              onClick={() => setTourScope('single-room')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                tourScope === 'single-room'
+                  ? 'bg-[#d4af7a] text-[#0b0d10]'
+                  : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Compass className="h-3.5 w-3.5" />
+              Current Room ({activeRoom.videos.length})
+            </button>
           </div>
 
           {displayedVideo && (
@@ -1673,7 +2565,7 @@ export default function VideoMockupStudio({
               href={displayedVideo.videoUrl}
               download={`${
                 tourScope === 'all-rooms'
-                  ? `${propertyTitle.toLowerCase().replace(/\s+/g, '-')}-all-rooms-tour`
+                  ? `${propertyTitle.toLowerCase().replace(/\s+/g, '-')}-tour`
                   : `${activeRoom.name.toLowerCase().replace(/\s+/g, '-')}-walkthrough`
               }.${displayedVideo.source === 'veo-ai' ? 'mp4' : 'webm'}`}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white hover:border-[#d4af7a] hover:bg-[#d4af7a]/15 transition"
@@ -1726,13 +2618,31 @@ export default function VideoMockupStudio({
           ) : (
             <div className="flex flex-col items-center gap-3 p-6 text-center max-w-md">
               {sourceImageForVideo ? (
-                <div className="relative h-32 w-52 overflow-hidden rounded-xl border border-white/15">
+                <div className="relative h-36 w-60 overflow-hidden rounded-xl border border-white/15">
                   <img
                     src={sourceImageForVideo}
                     alt="Source Frame"
                     className="h-full w-full object-cover opacity-75"
                   />
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/35">
+                  {enableAvatar && selectedAvatar && (
+                    <div
+                      className={`absolute bottom-2 ${
+                        avatarPosition === 'bottom-right' ? 'right-2' : 'left-2'
+                      } flex flex-col items-center`}
+                    >
+                      <img
+                        src={selectedAvatar.imageUrl}
+                        alt={avatarPresenterLabel}
+                        className={`h-12 w-12 object-cover border-2 border-[#d4af7a] shadow-lg ${
+                          avatarFrameStyle === 'circle' ? 'rounded-full' : 'rounded-lg'
+                        }`}
+                      />
+                      <span className="mt-0.5 rounded-full bg-black/80 px-1.5 py-0.5 text-[8px] font-medium text-[#eed4aa] max-w-[80px] truncate">
+                        {avatarPresenterLabel}
+                      </span>
+                    </div>
+                  )}
+                  <div className="absolute inset-0 flex items-center justify-center bg-black/25 pointer-events-none">
                     {tourScope === 'all-rooms' ? (
                       <Building2 className="h-8 w-8 text-[#d4af7a]" />
                     ) : (
@@ -1741,37 +2651,56 @@ export default function VideoMockupStudio({
                   </div>
                 </div>
               ) : null}
-              {tourScope === 'all-rooms' ? (
-                <>
-                  <p className="text-sm font-medium text-neutral-200">
-                    Ready to compile <strong>All Rooms Tour</strong>
-                  </p>
-                  <p className="text-xs text-neutral-400 leading-relaxed">
-                    Compiles:{' '}
-                    {listing.floorPlanImageUrl && includeFloorPlanSlide ? (
-                      <strong>Floor Plan → </strong>
-                    ) : null}
-                    <strong>{checkedTourRooms.length} Checked Spaces</strong> (Before/After +
-                    Staged Glide, or Original 360° where uploaded)
-                    {facilities.length > 0 && includeFacilitiesFinale ? (
-                      <strong> → {facilities.length} Facilities</strong>
-                    ) : null}
-                    {enableNarration ? <strong> + AI Voiceover</strong> : null}.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="text-sm font-medium text-neutral-200">
-                    Ready to record{' '}
-                    <span className="text-[#e6c896]">{activeRoom.name}</span>
-                  </p>
-                  <p className="text-xs text-neutral-400 leading-relaxed">
-                    Shows <strong>Before &amp; After Staging</strong> + smooth glide of your real
-                    staged room (never inventing fake walls)
-                    {enableNarration ? ' with synchronized AI voiceover narration' : ''}.
-                  </p>
-                </>
-              )}
+
+              <p className="text-sm font-medium text-neutral-200">
+                Ready to compile your custom{' '}
+                <strong>
+                  {tourScope === 'all-rooms' ? 'Property Video Tour' : activeRoom.name}
+                </strong>
+              </p>
+
+              {/* Live summary pills of everything the user selected */}
+              <div className="flex flex-wrap items-center justify-center gap-1.5 text-[10px]">
+                {includeFloorPlanSlide && listing.floorPlanImageUrl && (
+                  <span className="rounded-full border border-[#d4af7a]/35 bg-[#d4af7a]/10 px-2 py-0.5 text-[#eed4aa]">
+                    Floor Plan
+                  </span>
+                )}
+                {includeBeforeAfter && (
+                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-neutral-200">
+                    Before &amp; After
+                  </span>
+                )}
+                {includeRoomShowcase && (
+                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-neutral-200">
+                    360° / Staged Glide
+                  </span>
+                )}
+                {tourScope === 'all-rooms' && checkedTourRooms.length > 0 && (
+                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-neutral-200">
+                    {checkedTourRooms.length} Spaces
+                  </span>
+                )}
+                {includeFacilitiesFinale && checkedFacilities.length > 0 && (
+                  <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 text-neutral-200">
+                    {checkedFacilities.length} Facilities
+                  </span>
+                )}
+                {activeVoiceSummary ? (
+                  <span className="rounded-full border border-emerald-400/35 bg-emerald-500/10 px-2 py-0.5 text-emerald-200">
+                    🎙 {activeVoiceSummary}
+                  </span>
+                ) : (
+                  <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-neutral-400 inline-flex items-center gap-1">
+                    <MicOff className="h-2.5 w-2.5" /> Silent
+                  </span>
+                )}
+                {enableAvatar && (
+                  <span className="rounded-full border border-[#d4af7a]/45 bg-[#d4af7a]/15 px-2 py-0.5 text-[#eed4aa]">
+                    Talking Avatar ({avatarPresenterLabel})
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>

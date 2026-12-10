@@ -738,6 +738,15 @@ export default function PropertyAgentStudioPage() {
     }));
   };
 
+  const handleToggleFacilityInTour = (facId: string, include: boolean) => {
+    updateActiveListing((l) => ({
+      ...l,
+      facilities: l.facilities.map((f) =>
+        f.id === facId ? { ...f, includeInTour: include } : f
+      ),
+    }));
+  };
+
   // Tour compilation controls (checkbox + reorder + auto-sort)
   const handleToggleRoomInTour = (roomId: string, include: boolean) => {
     updateActiveListing((l) => ({
@@ -1344,6 +1353,7 @@ export default function PropertyAgentStudioPage() {
                   onChangeAddress={handleChangeAddress}
                   onSelectRoom={setActiveRoomId}
                   onToggleRoomInTour={handleToggleRoomInTour}
+                  onToggleFacilityInTour={handleToggleFacilityInTour}
                   onReorderRoom={handleReorderRoom}
                   onAutoSortRoomsForTour={handleAutoSortRoomsForTour}
                   onAddRoomVideo={handleAddRoomVideo}

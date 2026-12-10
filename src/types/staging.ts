@@ -96,6 +96,28 @@ export interface SuggestedScript {
   script: string;
 }
 
+export type NarrationSource = 'none' | 'my-voice' | 'ai-voice';
+
+export interface CustomVoiceTrack {
+  id: string;
+  label: string;
+  audioUrl: string;
+  source: 'recorded' | 'uploaded';
+  durationSec?: number;
+  createdAt: string;
+}
+
+export type AvatarFrameStyle = 'circle' | 'card';
+export type AvatarPosition = 'bottom-right' | 'bottom-left';
+
+export interface AvatarOption {
+  id: string;
+  name: string;
+  role: string;
+  imageUrl: string;
+  isCustom?: boolean;
+}
+
 export interface VideoMockup {
   id: string;
   createdAt: string;
@@ -104,6 +126,8 @@ export interface VideoMockup {
   motionPresetId: string;
   videoUrl: string;
   hasNarration?: boolean;
+  hasAvatar?: boolean;
+  voiceLabel?: string;
   source: 'veo-ai' | 'instant-3d-reel';
   aspectRatio: '16:9' | '9:16';
 }
