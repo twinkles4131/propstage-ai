@@ -2,7 +2,9 @@
 
 import React, { useRef } from 'react';
 import {
+  Check,
   ChevronDown,
+  Flame,
   ImagePlus,
   Loader2,
   Palette,
@@ -40,30 +42,168 @@ interface StagingControlPanelProps {
   onOpenApiKeyModal: () => void;
 }
 
-const QUICK_CHIPS_BY_SECTOR: Record<PropertySector, string[]> = {
+interface TrendChip {
+  label: string;
+  promptPhrase: string;
+  hot?: boolean;
+}
+
+const SOCIAL_TREND_CHIPS_BY_SECTOR: Record<PropertySector, TrendChip[]> = {
   residential: [
-    'Warm Golden-Hour Lighting',
-    'Curved Bouclé Sofa',
-    'Space-Saving Built-Ins',
-    'Indoor Olive Tree',
+    {
+      label: 'Creamy Wabi-Sabi (奶油风)',
+      promptPhrase: 'creamy wabi-sabi aesthetic with soft beige limewash warmth',
+      hot: true,
+    },
+    {
+      label: 'Japandi Warm Wood',
+      promptPhrase: 'Japandi warm oak & walnut natural timber finishes',
+      hot: true,
+    },
+    {
+      label: 'Quiet Luxury Hotel',
+      promptPhrase: '5-star quiet luxury boutique hotel suite styling',
+      hot: true,
+    },
+    {
+      label: 'Modern Muji Minimal',
+      promptPhrase: 'clean Muji-inspired airy minimalist layout',
+    },
+    {
+      label: 'Microcement & Soft Arches',
+      promptPhrase: 'warm microcement textures and subtle curved silhouettes',
+    },
+    {
+      label: 'Fluted Wood Feature Wall',
+      promptPhrase: 'vertical fluted timber accent wall paneling',
+      hot: true,
+    },
+    {
+      label: 'Hidden Cove Lighting',
+      promptPhrase: 'warm 2700K concealed ceiling & cabinetry cove lighting',
+    },
+    {
+      label: 'Curved Bouclé Sofa',
+      promptPhrase: 'sculptural cream curved bouclé sofa & travertine table',
+    },
+    {
+      label: 'Cozy Evening Glow',
+      promptPhrase: 'warm golden-hour evening glow with glowing floor and table lamps',
+      hot: true,
+    },
+    {
+      label: 'Resort Tropical Zen',
+      promptPhrase: 'resort tropical teak, woven rattan & lush indoor palms',
+    },
+    {
+      label: 'Space-Smart Built-Ins',
+      promptPhrase: 'space-saving sleek built-in cabinetry & clean walkways',
+    },
+    {
+      label: 'Indoor Olive Tree',
+      promptPhrase: 'statement indoor olive tree in handcrafted ceramic planter',
+    },
   ],
   commercial: [
-    'Biophilic Planters',
-    'Acoustic Wood Slats',
-    'Warm Track Spotlights',
-    'Collaborative Lounge Nook',
+    {
+      label: 'Aesthetic Cafe / Matcha Bar',
+      promptPhrase: 'Instagrammable minimalist cafe vibe with warm oak & stone counter',
+      hot: true,
+    },
+    {
+      label: 'Quiet Luxury Clinic / Studio',
+      promptPhrase: 'calm luxury boutique clinic & wellness reception aesthetic',
+      hot: true,
+    },
+    {
+      label: 'Apple-Style Minimal Retail',
+      promptPhrase: 'ultra-clean flagship minimalist retail display plinths & spotlights',
+    },
+    {
+      label: 'Biophilic Glass Office',
+      promptPhrase: 'biophilic modern office with lush planters and natural timber',
+      hot: true,
+    },
+    {
+      label: 'Acoustic Wood Slats',
+      promptPhrase: 'architectural acoustic oak slat wall & warm track lighting',
+    },
+    {
+      label: 'Collaborative Lounge Nook',
+      promptPhrase: 'inviting client breakout lounge nook with designer armchairs',
+    },
+    {
+      label: 'Executive Dark Walnut',
+      promptPhrase: 'prestige CBD executive dark walnut & brushed bronze finishes',
+    },
+    {
+      label: 'Warm Track Spotlights',
+      promptPhrase: 'gallery-grade warm architectural track spotlights',
+    },
   ],
   industrial: [
-    'Spotless Grey Epoxy Floor',
-    'Yellow Safety Aisle Lines',
-    '5000K LED High-Bay Lights',
-    'ESD Modular Workbenches',
+    {
+      label: 'Clean High-Tech R&D Lab',
+      promptPhrase: 'spotless high-tech R&D & robotics studio fit-out',
+      hot: true,
+    },
+    {
+      label: 'Industrial Loft Showroom',
+      promptPhrase: 'modern industrial loft showroom with matte black steel & oak',
+      hot: true,
+    },
+    {
+      label: 'Spotless Grey Epoxy Floor',
+      promptPhrase: 'clean satin-grey industrial epoxy flooring',
+    },
+    {
+      label: '5000K LED High-Bay Lights',
+      promptPhrase: 'bright crisp 5000K daylight LED high-bay lighting',
+    },
+    {
+      label: 'ESD Modular Workbenches',
+      promptPhrase: 'neat ESD-safe modular engineering workbenches & storage',
+    },
+    {
+      label: 'Selective Pallet Racks',
+      promptPhrase: 'organized heavy-duty selective pallet racking rows',
+    },
+    {
+      label: 'Yellow Safety Walkway Lines',
+      promptPhrase: 'crisp yellow floor safety aisle demarcation lines',
+    },
+    {
+      label: 'Glass Mezzanine Office',
+      promptPhrase: 'sleek glass-fronted operations & management office zone',
+    },
   ],
   others: [
-    'Warm Architectural Lighting',
-    'Natural Oak & Stone',
-    'Clean Minimalist Fit-Out',
-    'Indoor Greenery',
+    {
+      label: 'Boutique Pilates / Wellness',
+      promptPhrase: 'serene cream-toned boutique Pilates & wellness studio aesthetic',
+      hot: true,
+    },
+    {
+      label: 'Creamy Wabi-Sabi (奶油风)',
+      promptPhrase: 'creamy wabi-sabi organic curves and warm limewash tones',
+      hot: true,
+    },
+    {
+      label: 'Warm Cove Lighting',
+      promptPhrase: 'inviting warm architectural cove and pendant lighting',
+    },
+    {
+      label: 'Natural Oak & Travertine',
+      promptPhrase: 'natural pale oak wood & honed travertine stone accents',
+    },
+    {
+      label: 'Clean Minimalist Fit-Out',
+      promptPhrase: 'clutter-free contemporary minimalist interior styling',
+    },
+    {
+      label: 'Biophilic Greenery',
+      promptPhrase: 'lush curated indoor botanicals and greenery',
+    },
   ],
 };
 
@@ -107,6 +247,30 @@ export default function StagingControlPanel({
     };
     reader.readAsDataURL(file);
   };
+
+  const trendChips = SOCIAL_TREND_CHIPS_BY_SECTOR[sector] || SOCIAL_TREND_CHIPS_BY_SECTOR.residential;
+
+  const isTrendSelected = (phrase: string) =>
+    customPrompt.toLowerCase().includes(phrase.toLowerCase());
+
+  const handleToggleTrendChip = (phrase: string) => {
+    const escaped = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (isTrendSelected(phrase)) {
+      const cleaned = customPrompt
+        .replace(new RegExp(`(?:,\\s*)?${escaped}(?:\\s*,)?`, 'gi'), (m) =>
+          m.startsWith(',') && m.endsWith(',') ? ', ' : ''
+        )
+        .replace(/^,\s*|\s*,\s*$/g, '')
+        .replace(/,\s*,+/g, ', ')
+        .trim();
+      onChangeCustomPrompt(cleaned);
+    } else {
+      const next = customPrompt.trim() ? `${customPrompt.trim()}, ${phrase}` : phrase;
+      onChangeCustomPrompt(next);
+    }
+  };
+
+  const selectedTrendsCount = trendChips.filter((c) => isTrendSelected(c.promptPhrase)).length;
 
   return (
     <aside className="space-y-3.5 rounded-2xl border border-white/10 bg-[#12151b] p-4 h-full overflow-y-auto">
@@ -270,45 +434,80 @@ export default function StagingControlPanel({
         )}
       </div>
 
-      {/* 2. CUSTOM TYPED STYLE / SPECIFIC INSTRUCTIONS */}
-      <div className="space-y-2 rounded-xl border border-white/8 bg-[#171b23]/70 p-3">
-        <div className="flex items-center justify-between">
+      {/* 2. MULTI-CHOICE TOP SOCIAL MEDIA TRENDS + TYPE YOUR OWN CUSTOMIZATION */}
+      <div className="space-y-2.5 rounded-xl border border-white/8 bg-[#171b23]/70 p-3">
+        <div className="flex items-center justify-between gap-2">
           <label className="text-xs font-semibold text-white flex items-center gap-1.5">
             <span className="flex h-4 w-4 items-center justify-center rounded-full bg-[#d4af7a]/20 text-[10px] font-bold text-[#d4af7a]">
               2
             </span>
-            Type Custom Style or Details
+            Trending Styles (Multi-Choice) &amp; Custom
           </label>
-          <PenLine className="h-3.5 w-3.5 text-neutral-400" />
+          <div className="flex items-center gap-1.5">
+            {selectedTrendsCount > 0 && (
+              <span className="rounded-full bg-[#d4af7a]/20 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa]">
+                {selectedTrendsCount} selected
+              </span>
+            )}
+            {customPrompt.trim() && (
+              <button
+                type="button"
+                onClick={() => onChangeCustomPrompt('')}
+                className="text-[10px] text-neutral-400 hover:text-white transition"
+              >
+                Clear
+              </button>
+            )}
+          </div>
         </div>
-        <textarea
-          rows={3}
-          value={customPrompt}
-          onChange={(e) => onChangeCustomPrompt(e.target.value)}
-          placeholder={
-            sector === 'commercial'
-              ? 'e.g. Sleek CBD fintech office with 12-pax boardroom table, glass partitions & indoor palms...'
-              : sector === 'industrial'
-                ? 'e.g. Clean B1 robotics assembly line with ESD workbenches and marked safety walkways...'
-                : 'e.g. Warm HDB/Condo Japandi theme with platform bed, fluted wood feature & cove lighting...'
-          }
-          className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0d10] p-2.5 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none leading-relaxed"
-        />
+
+        <p className="text-[10px] text-neutral-400 flex items-center gap-1">
+          <Flame className="h-3 w-3 text-[#d4af7a] shrink-0" />
+          Tap multiple TikTok / IG / Xiaohongshu trends to blend, or type your own below:
+        </p>
+
         <div className="flex flex-wrap gap-1.5">
-          {QUICK_CHIPS_BY_SECTOR[sector].map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              onClick={() =>
-                onChangeCustomPrompt(
-                  customPrompt.trim() ? `${customPrompt.trim()}, ${chip.toLowerCase()}` : chip
-                )
-              }
-              className="rounded-full border border-white/10 bg-white/5 px-2.5 py-0.5 text-[10px] text-neutral-300 hover:border-[#d4af7a]/50 hover:text-white transition"
-            >
-              + {chip}
-            </button>
-          ))}
+          {trendChips.map((chip) => {
+            const active = isTrendSelected(chip.promptPhrase);
+            return (
+              <button
+                key={chip.label}
+                type="button"
+                onClick={() => handleToggleTrendChip(chip.promptPhrase)}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-medium transition cursor-pointer ${
+                  active
+                    ? 'border-[#d4af7a] bg-[#d4af7a] text-[#0b0d10] shadow-sm'
+                    : 'border-white/12 bg-[#0b0d10] text-neutral-200 hover:border-[#d4af7a]/60 hover:text-white'
+                }`}
+              >
+                {active ? (
+                  <Check className="h-2.5 w-2.5 stroke-[3]" />
+                ) : chip.hot ? (
+                  <span className="text-[9px] text-[#d4af7a]">★</span>
+                ) : (
+                  <span>+</span>
+                )}
+                {chip.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="relative">
+          <textarea
+            rows={3}
+            value={customPrompt}
+            onChange={(e) => onChangeCustomPrompt(e.target.value)}
+            placeholder={
+              sector === 'commercial'
+                ? 'Add any extra custom instructions (e.g. 12-pax boardroom table, warm brass pendant, glass partitions)...'
+                : sector === 'industrial'
+                  ? 'Add any extra custom instructions (e.g. robotics assembly line, clean safety walkways)...'
+                  : 'Add any extra custom instructions (e.g. platform bed, walnut dining table for 6, marble island stools)...'
+            }
+            className="w-full resize-none rounded-xl border border-white/10 bg-[#0b0d10] p-2.5 pr-8 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none leading-relaxed"
+          />
+          <PenLine className="pointer-events-none absolute right-2.5 top-2.5 h-3.5 w-3.5 text-neutral-500" />
         </div>
       </div>
 

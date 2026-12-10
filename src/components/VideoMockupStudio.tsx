@@ -3256,29 +3256,96 @@ export default function VideoMockupStudio({
           </div>
         </div>
 
-        {/* ── TIKTOK / IG REELS VIRAL KIT (CHOOSE PRESET OR TYPE YOUR OWN) ── */}
+        {/* ── TIKTOK / IG REELS VIRAL KIT (MULTI-CHOICE TRENDS + TYPE YOUR OWN) ── */}
         <div className="rounded-xl border border-[#d4af7a]/25 bg-[#161a24] p-3 space-y-2.5">
-          <button
-            type="button"
-            onClick={() => setShowReelsKit((prev) => !prev)}
-            className="w-full flex items-center justify-between gap-2 text-left"
-          >
+          <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-white">
               <Sparkles className="h-3.5 w-3.5 text-[#d4af7a]" />
-              <span>TikTok / IG Reels Viral Kit</span>
-              {(reelsConfig.enableHook ||
-                reelsConfig.enableSpecBadges ||
-                reelsConfig.enablePollOverlay ||
-                reelsConfig.enableAgentEndCard) && (
-                <span className="rounded-full bg-[#d4af7a]/20 px-1.5 py-0.5 text-[9px] text-[#eed4aa]">
-                  Active
-                </span>
-              )}
+              <span>TikTok / IG Viral Trends (Multi-Choice)</span>
             </span>
-            <span className="text-[10px] text-neutral-400">
-              {showReelsKit ? 'Hide ▲' : 'Customize Hooks, Badges, Poll & CTA ▼'}
-            </span>
-          </button>
+            <button
+              type="button"
+              onClick={() => setShowReelsKit((prev) => !prev)}
+              className="text-[10px] text-[#eed4aa] hover:text-white transition"
+            >
+              {showReelsKit ? 'Hide Text Fields ▲' : 'Customize Text ▼'}
+            </button>
+          </div>
+
+          {/* Multi-choice quick-toggle trend chips */}
+          <div className="flex flex-wrap gap-1.5">
+            {(
+              [
+                {
+                  id: 'hook',
+                  label: 'Viral Hook Intro',
+                  active: reelsConfig.enableHook,
+                  toggle: () => {
+                    const next = !reelsConfig.enableHook;
+                    updateReels({ enableHook: next });
+                    if (next) setShowReelsKit(true);
+                  },
+                },
+                {
+                  id: 'specs',
+                  label: 'Price & MRT Pills',
+                  active: reelsConfig.enableSpecBadges,
+                  toggle: () => {
+                    const next = !reelsConfig.enableSpecBadges;
+                    updateReels({ enableSpecBadges: next });
+                    if (next) setShowReelsKit(true);
+                  },
+                },
+                {
+                  id: 'poll',
+                  label: 'A / B / C Style Poll',
+                  active: reelsConfig.enablePollOverlay,
+                  toggle: () => {
+                    const next = !reelsConfig.enablePollOverlay;
+                    updateReels({ enablePollOverlay: next });
+                    if (next) setShowReelsKit(true);
+                  },
+                },
+                {
+                  id: 'karaoke',
+                  label: 'TikTok Bold Captions',
+                  active: includeSubtitles && reelsConfig.captionStyle === 'tiktok-karaoke',
+                  toggle: () => {
+                    if (includeSubtitles && reelsConfig.captionStyle === 'tiktok-karaoke') {
+                      setIncludeSubtitles(false);
+                    } else {
+                      setIncludeSubtitles(true);
+                      updateReels({ captionStyle: 'tiktok-karaoke' });
+                    }
+                  },
+                },
+                {
+                  id: 'endcard',
+                  label: 'Agent CEA End-Card',
+                  active: reelsConfig.enableAgentEndCard,
+                  toggle: () => {
+                    const next = !reelsConfig.enableAgentEndCard;
+                    updateReels({ enableAgentEndCard: next });
+                    if (next) setShowReelsKit(true);
+                  },
+                },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={chip.toggle}
+                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-medium transition cursor-pointer ${
+                  chip.active
+                    ? 'border-[#d4af7a] bg-[#d4af7a] text-[#0b0d10]'
+                    : 'border-white/12 bg-[#0b0d10] text-neutral-300 hover:border-[#d4af7a]/60 hover:text-white'
+                }`}
+              >
+                <span>{chip.active ? '✓' : '+'}</span>
+                {chip.label}
+              </button>
+            ))}
+          </div>
 
           {showReelsKit && (
             <div className="space-y-3 pt-1 border-t border-white/8">
