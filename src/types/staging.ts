@@ -71,7 +71,6 @@ export interface StagedVariant {
   referenceImageDataUrl?: string;
   imageUrl: string;
   depthMapUrl?: string;
-  panoramaUrl?: string;
   aiNotes?: string;
 }
 
@@ -115,7 +114,8 @@ export interface RoomPhoto {
   roomType: RoomType;
   /** Empty string "" when created as a floor-plan / room-count placeholder slot awaiting photo upload */
   originalImageUrl: string;
-  unstagedPanoramaUrl?: string;
+  /** Optional real 360° equirectangular photo uploaded from a 360° camera (Ricoh Theta / Insta360) */
+  original360Url?: string;
   includeInTour?: boolean;
   variants: StagedVariant[];
   activeVariantId: string | null;

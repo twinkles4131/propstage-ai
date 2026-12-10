@@ -230,10 +230,8 @@ export default function PropertyAgentStudioPage() {
   const [stagingError, setStagingError] = useState<string | null>(null);
   const [isAnalyzingFloorPlan, setIsAnalyzingFloorPlan] = useState<boolean>(false);
 
-  // 3D AI asset state
-  const [isGenerating3DAsset, setIsGenerating3DAsset] = useState<'depth' | 'panorama' | null>(
-    null
-  );
+  // 3D AI depth state
+  const [isGeneratingDepth, setIsGeneratingDepth] = useState<boolean>(false);
 
   // API key state
   const [apiKey, setApiKey] = useState<string>('');
@@ -879,73 +877,26 @@ export default function PropertyAgentStudioPage() {
     }
   };
 
-  // Generate Gemini 360° Rear Wall for a room
-  const handleGenerateRoomPanorama = async (roomId: string): Promise<string | null> => {
-    if (!activeListing) return null;
-    const room = activeListing.rooms.find((r) => r.id === roomId);
-    if (!room || !room.originalImageUrl) return null;
-
-    const realRoomVars = room.variants.filter((v) => v.stylePresetId !== 'original');
-    const currentVar =
-      realRoomVars.find((v) => v.id === room.activeVariantId) || realRoomVars[0] || null;
-    const targetImg = currentVar?.imageUrl || room.originalImageUrl;
-
-    const encodedTargetImg = await ensureImageDataUrl(targetImg);
-    const res = await fetch('/api/depth', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(apiKey ? { 'x-gemini-api-key': apiKey } : {}),
-      },
-      body: JSON.stringify({
-        imageDataUrl: encodedTargetImg,
-        mode: 'panorama',
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.message || 'Failed to generate 360° rear wall.');
-    }
-
-    const panoDataUrl: string = data.resultDataUrl;
-
-    updateActiveListing((listing) => ({
-      ...listing,
-      rooms: listing.rooms.map((r) => {
-        if (r.id !== roomId) return r;
-        const stagedVars = r.variants.filter((v) => v.stylePresetId !== 'original');
-        const existingVar =
-          stagedVars.find((v) => v.id === r.activeVariantId) || stagedVars[0] || null;
-        if (existingVar) {
-          return {
-            ...r,
-            variants: r.variants.map((v) =>
-              v.id === existingVar.id ? { ...v, panoramaUrl: panoDataUrl } : v
-            ),
-          };
-        }
-        return {
-          ...r,
-          unstagedPanoramaUrl: panoDataUrl,
-        };
-      }),
-    }));
-
-    return panoDataUrl;
+  // Upload or remove a real 360° camera photo (Ricoh Theta / Insta360) for the active room
+  const handleUploadOriginal360 = async (file: File) => {
+    if (!activeRoom) return;
+    const dataUrl = await normalizeUploadedImage(file);
+    updateActiveRoom((r) => ({ ...r, original360Url: dataUrl }));
   };
 
-  const handleGenerateAi3DAsset = async (mode: 'depth' | 'panorama') => {
+  const handleRemoveOriginal360 = () => {
+    if (!activeRoom) return;
+    updateActiveRoom((r) => ({ ...r, original360Url: undefined }));
+  };
+
+  // Enhance 3D depth relief for the active room photo (never invents walls)
+  const handleGenerateAiDepth = async () => {
     if (!activeRoom || !activeRoom.originalImageUrl) return;
     const targetImg = activeVariant?.imageUrl || activeRoom.originalImageUrl;
-    setIsGenerating3DAsset(mode);
+    setIsGeneratingDepth(true);
     setStagingError(null);
 
     try {
-      if (mode === 'panorama') {
-        await handleGenerateRoomPanorama(activeRoom.id);
-        return;
-      }
-
       const encodedTargetImg = await ensureImageDataUrl(targetImg);
       const res = await fetch('/api/depth', {
         method: 'POST',
@@ -955,12 +906,12 @@ export default function PropertyAgentStudioPage() {
         },
         body: JSON.stringify({
           imageDataUrl: encodedTargetImg,
-          mode,
+          mode: 'depth',
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.message || `Failed to generate ${mode}.`);
+        throw new Error(data.message || 'Failed to compute AI depth.');
       }
 
       if (activeVariant) {
@@ -977,9 +928,9 @@ export default function PropertyAgentStudioPage() {
         }));
       }
     } catch (err: unknown) {
-      alert(err instanceof Error ? err.message : 'Failed to generate AI 3D asset.');
+      alert(err instanceof Error ? err.message : 'Failed to compute AI depth.');
     } finally {
-      setIsGenerating3DAsset(null);
+      setIsGeneratingDepth(false);
     }
   };
 
@@ -1368,14 +1319,16 @@ export default function PropertyAgentStudioPage() {
                   imageUrl={activeVariant?.imageUrl || activeRoom.originalImageUrl}
                   styleLabel={activeVariant?.styleLabel || 'Original Unstaged Photo'}
                   aiDepthMapUrl={activeVariant?.depthMapUrl}
-                  aiPanoramaUrl={activeVariant?.panoramaUrl || activeRoom.unstagedPanoramaUrl}
-                  onGenerateAiAsset={handleGenerateAi3DAsset}
-                  isGeneratingAsset={isGenerating3DAsset}
+                  original360Url={activeRoom.original360Url}
+                  onUploadOriginal360={handleUploadOriginal360}
+                  onRemoveOriginal360={handleRemoveOriginal360}
+                  onGenerateAiDepth={handleGenerateAiDepth}
+                  isGeneratingDepth={isGeneratingDepth}
                 />
               </div>
             )}
 
-            {/* TAB 3: WALKTHROUGH COMPILER (FLOOR PLAN + ROOMS BEFORE/AFTER + SLOW 360° + FACILITIES) */}
+            {/* TAB 3: WALKTHROUGH COMPILER (FLOOR PLAN + ROOMS BEFORE/AFTER + REAL GLIDE/360° + FACILITIES) */}
             {activeTab === 'video' && (
               <div className="flex-1">
                 <VideoMockupStudio
@@ -1395,7 +1348,6 @@ export default function PropertyAgentStudioPage() {
                   onAutoSortRoomsForTour={handleAutoSortRoomsForTour}
                   onAddRoomVideo={handleAddRoomVideo}
                   onAddCombinedVideo={handleAddCombinedVideo}
-                  onGenerateRoomPanorama={handleGenerateRoomPanorama}
                   apiKey={apiKey}
                   onOpenApiKeyModal={() => setIsKeyModalOpen(true)}
                 />

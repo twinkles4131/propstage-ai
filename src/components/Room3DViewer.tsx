@@ -9,28 +9,28 @@ import {
   Eye,
   Grid3X3,
   Loader2,
-  Play,
   Pause,
+  Play,
   RotateCcw,
   Sparkles,
+  Trash2,
+  Upload,
 } from 'lucide-react';
-import { buildSquarishRoomBoxMesh } from '@/lib/squarish-room-360';
 
 interface Room3DViewerProps {
   imageUrl: string;
   styleLabel: string;
   aiDepthMapUrl?: string;
-  aiPanoramaUrl?: string;
-  onGenerateAiAsset: (mode: 'depth' | 'panorama') => Promise<void>;
-  isGeneratingAsset: 'depth' | 'panorama' | null;
+  original360Url?: string;
+  onUploadOriginal360: (file: File) => Promise<void>;
+  onRemoveOriginal360: () => void;
+  onGenerateAiDepth: () => Promise<void>;
+  isGeneratingDepth: boolean;
 }
 
 /**
- * Generates a vertical-preserving 3-wall architectural room stage depth map.
- * Because depth depends strictly on horizontal room wall planes (flat back wall in center,
- * angled left & right vertical walls, invariant top-to-bottom in Y), 100% of vertical lines
- * (window mullions, wardrobe doors, handles, curtains, picture frames) remain razor-straight
- * from ceiling to floor with zero kinks or wavy bends.
+ * Vertical-preserving planar 3D relief map strictly within the real room photograph.
+ * Keeps 100% of vertical architectural edges straight and never invents fake walls or doors.
  */
 function buildVerticalPreservingRoomDepthDataUrl(): string {
   const w = 256;
@@ -44,11 +44,9 @@ function buildVerticalPreservingRoomDepthDataUrl(): string {
   const imgData = ctx.createImageData(w, h);
   const data = imgData.data;
 
-  // Back wall spans [x1..x2]; left & right side walls angle forward linearly
   const x1 = 0.25;
   const x2 = 0.75;
 
-  // Precompute 1D horizontal depth profile and smooth only the two vertical wall-corner joints
   const rawProfile = new Float32Array(w);
   for (let x = 0; x < w; x++) {
     const nx = x / (w - 1);
@@ -61,7 +59,6 @@ function buildVerticalPreservingRoomDepthDataUrl(): string {
     }
   }
 
-  // Smooth the corner transition at x1 and x2 so wall corners don't show a hard crease
   const smoothProfile = new Float32Array(w);
   const radius = 10;
   for (let x = 0; x < w; x++) {
@@ -90,10 +87,6 @@ function buildVerticalPreservingRoomDepthDataUrl(): string {
   return canvas.toDataURL('image/png');
 }
 
-/**
- * Gently blends an AI-generated depth map with heavy smoothing and low weight (22%)
- * so subtle foreground relief is added without bending straight architectural lines.
- */
 async function buildStabilizedAiDepthDataUrl(
   planarUrl: string,
   aiDepthUrl: string
@@ -133,13 +126,18 @@ export default function Room3DViewer({
   imageUrl,
   styleLabel,
   aiDepthMapUrl,
-  aiPanoramaUrl,
-  onGenerateAiAsset,
-  isGeneratingAsset,
+  original360Url,
+  onUploadOriginal360,
+  onRemoveOriginal360,
+  onGenerateAiDepth,
+  isGeneratingDepth,
 }: Room3DViewerProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const upload360InputRef = useRef<HTMLInputElement | null>(null);
+
+  // Only allow 360° mode when a real 360° panorama photo is actually uploaded for this room
   const [mode3D, setMode3D] = useState<'depth-mesh' | 'panorama-360'>('depth-mesh');
-  const [depthStrength, setDepthStrength] = useState(0.38);
+  const [depthStrength, setDepthStrength] = useState(0.35);
   const [wireframe, setWireframe] = useState(false);
   const [autoOrbit, setAutoOrbit] = useState(true);
   const [showDepthThumb, setShowDepthThumb] = useState(false);
@@ -150,6 +148,13 @@ export default function Room3DViewer({
   const materialRef = useRef<THREE.MeshStandardMaterial | null>(null);
   const autoOrbitRef = useRef(autoOrbit);
   autoOrbitRef.current = autoOrbit;
+
+  // Automatically revert to 3D Spatial Parallax if the room has no real 360° upload
+  useEffect(() => {
+    if (!original360Url && mode3D === 'panorama-360') {
+      setMode3D('depth-mesh');
+    }
+  }, [original360Url, mode3D]);
 
   useEffect(() => {
     if (!imageUrl) return;
@@ -189,7 +194,7 @@ export default function Room3DViewer({
     scene.background = new THREE.Color('#090b0f');
 
     const camera = new THREE.PerspectiveCamera(
-      mode3D === 'panorama-360' ? 54 : 40,
+      mode3D === 'panorama-360' ? 60 : 40,
       width / height,
       0.1,
       100
@@ -213,17 +218,35 @@ export default function Room3DViewer({
     let disposed = false;
     let animId = 0;
 
-    let cleanupRoomBox: (() => void) | null = null;
+    if (mode3D === 'panorama-360' && original360Url) {
+      // Authentic 360° Panorama Sphere ONLY using the user's real uploaded 360° camera image
+      camera.position.set(0, 0, 0.01);
+      controls.target.set(0, 0, -1);
+      controls.enableZoom = true;
+      controls.enablePan = false;
+      controls.rotateSpeed = -0.35;
+      controls.update();
 
-    if (mode3D === 'depth-mesh') {
+      const sphereGeo = new THREE.SphereGeometry(20, 80, 56);
+      sphereGeo.scale(-1, 1, 1);
+
+      textureLoader.load(original360Url, (tex) => {
+        if (disposed) return;
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const sphereMat = new THREE.MeshBasicMaterial({ map: tex });
+        const sphere = new THREE.Mesh(sphereGeo, sphereMat);
+        scene.add(sphere);
+      });
+    } else {
+      // Strictly within real staged photo bounds (zero fake walls or doors!)
       camera.position.set(0, 0, 5.2);
       controls.enablePan = false;
-      controls.minDistance = 3.8;
-      controls.maxDistance = 5.45;
-      controls.minAzimuthAngle = -0.16;
-      controls.maxAzimuthAngle = 0.16;
-      controls.minPolarAngle = Math.PI / 2 - 0.08;
-      controls.maxPolarAngle = Math.PI / 2 + 0.08;
+      controls.minDistance = 4.0;
+      controls.maxDistance = 5.4;
+      controls.minAzimuthAngle = -0.14;
+      controls.maxAzimuthAngle = 0.14;
+      controls.minPolarAngle = Math.PI / 2 - 0.07;
+      controls.maxPolarAngle = Math.PI / 2 + 0.07;
 
       const ambient = new THREE.AmbientLight(0xffffff, 3.0);
       scene.add(ambient);
@@ -266,37 +289,6 @@ export default function Room3DViewer({
         const mesh = new THREE.Mesh(geo, mat);
         scene.add(mesh);
       });
-    } else {
-      // Squarish 3D Architectural Room Box (4 flat walls, flat ceiling, flat floor — zero circular warp, zero double cupboard!)
-      camera.position.set(0, 0, 0.01);
-      controls.target.set(0, 0, -1);
-      controls.enableZoom = true;
-      controls.enablePan = false;
-      controls.rotateSpeed = -0.35;
-      controls.minPolarAngle = Math.PI / 2 - 0.42;
-      controls.maxPolarAngle = Math.PI / 2 + 0.42;
-      controls.update();
-
-      const loadImg = (src: string) =>
-        new Promise<HTMLImageElement>((resolve, reject) => {
-          const im = new Image();
-          im.crossOrigin = 'anonymous';
-          im.onload = () => resolve(im);
-          im.onerror = reject;
-          im.src = src;
-        });
-
-      Promise.all([
-        loadImg(imageUrl),
-        aiPanoramaUrl ? loadImg(aiPanoramaUrl).catch(() => null) : Promise.resolve(null),
-      ])
-        .then(([frontImg, rearImg]) => {
-          if (disposed) return;
-          const built = buildSquarishRoomBoxMesh(frontImg, rearImg);
-          cleanupRoomBox = built.dispose;
-          scene.add(built.mesh);
-        })
-        .catch(() => {});
     }
 
     let userInteracting = false;
@@ -316,17 +308,16 @@ export default function Room3DViewer({
       const t = clock.getElapsedTime();
 
       if (autoOrbitRef.current && !userInteracting) {
-        if (mode3D === 'depth-mesh') {
-          camera.position.x = Math.sin(t * 0.42) * 0.44;
-          camera.position.y = Math.cos(t * 0.3) * 0.08;
-          camera.position.z = 5.1 + Math.sin(t * 0.25) * 0.16;
-          camera.lookAt(0, 0, 0);
-        } else {
-          // Calm, slow rotation (~10°/sec) around the center of the squarish 3D room
-          const yaw = -Math.PI / 2 - t * 0.18;
+        if (mode3D === 'panorama-360' && original360Url) {
+          const yaw = -Math.PI / 2 - t * 0.16;
           controls.target.set(Math.cos(yaw), 0, Math.sin(yaw));
           camera.position.set(0, 0, 0);
           controls.update();
+        } else {
+          camera.position.x = Math.sin(t * 0.42) * 0.42;
+          camera.position.y = Math.cos(t * 0.3) * 0.07;
+          camera.position.z = 5.1 + Math.sin(t * 0.25) * 0.15;
+          camera.lookAt(0, 0, 0);
         }
       } else {
         controls.update();
@@ -352,12 +343,11 @@ export default function Room3DViewer({
       window.removeEventListener('resize', handleResize);
       controls.removeEventListener('start', onStart);
       controls.removeEventListener('end', onEnd);
-      if (cleanupRoomBox) cleanupRoomBox();
       controls.dispose();
       renderer.dispose();
       materialRef.current = null;
     };
-  }, [imageUrl, activeDepthUrl, aiPanoramaUrl, mode3D]);
+  }, [imageUrl, activeDepthUrl, original360Url, mode3D]);
 
   const jumpCameraAngle = (preset: 'center' | 'left' | 'right' | 'closeup') => {
     setAutoOrbit(false);
@@ -366,14 +356,28 @@ export default function Room3DViewer({
     if (!cam || !ctrl || mode3D !== 'depth-mesh') return;
     ctrl.target.set(0, 0, 0);
     if (preset === 'center') cam.position.set(0, 0, 5.2);
-    if (preset === 'left') cam.position.set(-0.62, 0.04, 5.0);
-    if (preset === 'right') cam.position.set(0.62, 0.04, 5.0);
-    if (preset === 'closeup') cam.position.set(0, -0.02, 4.35);
+    if (preset === 'left') cam.position.set(-0.58, 0.04, 5.02);
+    if (preset === 'right') cam.position.set(0.58, 0.04, 5.02);
+    if (preset === 'closeup') cam.position.set(0, -0.02, 4.4);
     ctrl.update();
   };
 
   return (
     <div className="flex h-full flex-col gap-3">
+      <input
+        ref={upload360InputRef}
+        type="file"
+        accept="image/*"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) {
+            onUploadOriginal360(f).then(() => setMode3D('panorama-360'));
+          }
+          e.target.value = '';
+        }}
+        className="hidden"
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/8 bg-[#12151b]/95 px-3 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1 rounded-lg bg-[#0b0d10] p-1 border border-white/6">
@@ -388,17 +392,30 @@ export default function Room3DViewer({
               <Box className="h-3.5 w-3.5" />
               3D Spatial Parallax
             </button>
-            <button
-              onClick={() => setMode3D('panorama-360')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
-                mode3D === 'panorama-360'
-                  ? 'bg-[#d4af7a] text-[#0b0d10]'
-                  : 'text-neutral-400 hover:text-white'
-              }`}
-            >
-              <Compass className="h-3.5 w-3.5" />
-              360° Inside Room
-            </button>
+
+            {original360Url ? (
+              <button
+                onClick={() => setMode3D('panorama-360')}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition ${
+                  mode3D === 'panorama-360'
+                    ? 'bg-[#d4af7a] text-[#0b0d10]'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Compass className="h-3.5 w-3.5" />
+                Original 360° View
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => upload360InputRef.current?.click()}
+                title="Have a real 360° camera photo (Ricoh Theta / Insta360)? Upload it here — we never invent fake walls."
+                className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium text-neutral-400 hover:text-white transition"
+              >
+                <Upload className="h-3.5 w-3.5 text-[#d4af7a]" />
+                Upload Real 360° Photo
+              </button>
+            )}
           </div>
 
           {mode3D === 'depth-mesh' && (
@@ -451,18 +468,18 @@ export default function Room3DViewer({
             }`}
           >
             {autoOrbit ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            Auto-Orbit
+            Auto-Glide
           </button>
         </div>
 
         <div className="flex items-center gap-2">
           {mode3D === 'depth-mesh' ? (
             <button
-              onClick={() => onGenerateAiAsset('depth')}
-              disabled={isGeneratingAsset !== null}
+              onClick={onGenerateAiDepth}
+              disabled={isGeneratingDepth}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4af7a]/45 bg-[#d4af7a]/15 px-3 py-1.5 text-xs font-medium text-[#eed4aa] hover:bg-[#d4af7a]/25 disabled:opacity-50 transition"
             >
-              {isGeneratingAsset === 'depth' ? (
+              {isGeneratingDepth ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   Computing AI Depth...
@@ -470,28 +487,29 @@ export default function Room3DViewer({
               ) : (
                 <>
                   <Sparkles className="h-3.5 w-3.5 text-[#d4af7a]" />
-                  {aiDepthMapUrl ? 'Re-compute AI Depth Map' : 'Enhance with Gemini AI Depth'}
+                  {aiDepthMapUrl ? 'Re-compute AI Depth' : 'Enhance Depth Relief'}
                 </>
               )}
             </button>
           ) : (
-            <button
-              onClick={() => onGenerateAiAsset('panorama')}
-              disabled={isGeneratingAsset !== null}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#d4af7a]/45 bg-[#d4af7a]/15 px-3 py-1.5 text-xs font-medium text-[#eed4aa] hover:bg-[#d4af7a]/25 disabled:opacity-50 transition"
-            >
-              {isGeneratingAsset === 'panorama' ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  Outpainting 360° Room...
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-3.5 w-3.5 text-[#d4af7a]" />
-                  {aiPanoramaUrl ? 'Regenerate 360° AI Panorama' : 'Generate True 360° Room (Gemini)'}
-                </>
-              )}
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => upload360InputRef.current?.click()}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/5 px-2.5 py-1.5 text-xs text-neutral-200 hover:text-white"
+              >
+                <Upload className="h-3.5 w-3.5 text-[#d4af7a]" />
+                Replace 360° Photo
+              </button>
+              <button
+                type="button"
+                onClick={onRemoveOriginal360}
+                className="inline-flex items-center gap-1 rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-xs text-rose-300 hover:bg-rose-500/20"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Remove 360°
+              </button>
+            </div>
           )}
         </div>
       </div>
@@ -502,19 +520,10 @@ export default function Room3DViewer({
         <div className="pointer-events-none absolute left-4 top-4 flex items-center gap-2 rounded-full border border-white/12 bg-black/70 backdrop-blur-md px-3 py-1 text-xs text-neutral-200">
           <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
           <span>
-            Three.js {mode3D === 'depth-mesh' ? 'Architectural 3D Stage' : 'Squarish 360° Room'} ·{' '}
-            {styleLabel}
+            {mode3D === 'panorama-360' && original360Url
+              ? `Original 360° Panorama · ${styleLabel}`
+              : `Authentic 3D Spatial View (No Synthetic Walls) · ${styleLabel}`}
           </span>
-          {mode3D === 'depth-mesh' && aiDepthMapUrl && (
-            <span className="rounded bg-[#d4af7a]/25 px-1.5 py-0.5 text-[10px] text-[#e6c896]">
-              AI Depth Blended
-            </span>
-          )}
-          {mode3D === 'panorama-360' && aiPanoramaUrl && (
-            <span className="rounded bg-[#d4af7a]/25 px-1.5 py-0.5 text-[10px] text-[#e6c896]">
-              AI 360° Outpaint Active
-            </span>
-          )}
         </div>
 
         {showDepthThumb && activeDepthUrl && mode3D === 'depth-mesh' && (
@@ -550,7 +559,7 @@ export default function Room3DViewer({
                 jumpCameraAngle('center');
                 setAutoOrbit(true);
               }}
-              title="Reset Auto-Orbit"
+              title="Reset Auto-Glide"
               className="ml-1 rounded-full p-1 text-neutral-400 hover:text-white transition"
             >
               <RotateCcw className="h-3.5 w-3.5" />
@@ -558,9 +567,9 @@ export default function Room3DViewer({
           </div>
         )}
 
-        {mode3D === 'panorama-360' && (
+        {mode3D === 'panorama-360' && original360Url && (
           <div className="pointer-events-none absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full border border-white/12 bg-[#12151b]/90 backdrop-blur-md px-4 py-1.5 text-xs text-neutral-300">
-            Drag anywhere to look around 360° · Click &ldquo;Generate True 360° Room&rdquo; for full surround
+            Drag anywhere to look around your uploaded 360° panorama · Scroll to zoom
           </div>
         )}
       </div>

@@ -20,9 +20,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const { imageDataUrl, mode = 'depth' } = (await req.json()) as {
+    const { imageDataUrl } = (await req.json()) as {
       imageDataUrl: string;
-      mode?: 'depth' | 'panorama';
     };
 
     if (!imageDataUrl) {
@@ -32,20 +31,11 @@ export async function POST(req: NextRequest) {
     const parsed = parseDataUrl(imageDataUrl);
     const ai = createGeminiClient(apiKey);
 
-    const prompt =
-      mode === 'panorama'
-        ? [
-            `Generate a clean, rectilinear 16:9 architectural interior photograph showing the OPPOSITE / REAR ENTRY WALL of this exact squarish room (as seen if the photographer turned 180 degrees around inside the same room).`,
-            `CRITICAL ARCHITECTURAL RULES:`,
-            `1. The room MUST be a normal squarish/rectangular condominium room with flat straight walls, a flat horizontal ceiling, straight baseboards, and 90-degree corners — NEVER curved, circular, or fisheye!`,
-            `2. Match the EXACT flooring material/color, matte wall paint color, ceiling recessed downlights, and interior design aesthetic of the input photo.`,
-            `3. Show a tasteful modern condo wooden entrance door, light switch, and minimal cohesive wall art or console sideboard, with zero duplicated beds/sofas or wardrobes from the front wall.`,
-          ].join(' ')
-        : [
-            `Generate a clean, smooth, high-precision monocular grayscale depth map strictly aligned pixel-for-pixel with this interior room photograph.`,
-            `Rules: Pure grayscale image only. Bright white (255) represents surfaces closest to the camera lens (foreground floor and nearest furniture edges); mid-tones (100-180) represent mid-room seating, tables, and walls; dark grey/black (0-50) represents the farthest background wall and exterior view beyond windows.`,
-            `Ensure smooth continuous depth gradients along floor and walls without texture noise, text, or borders.`,
-          ].join(' ');
+    const prompt = [
+      `Generate a clean, smooth, high-precision monocular grayscale depth map strictly aligned pixel-for-pixel with this interior room photograph.`,
+      `Rules: Pure grayscale image only. Bright white (255) represents surfaces closest to the camera lens (foreground floor and nearest furniture edges); mid-tones (100-180) represent mid-room seating, tables, and walls; dark grey/black (0-50) represents the farthest background wall and exterior view beyond windows.`,
+      `Ensure smooth continuous depth gradients along floor and walls without texture noise, text, or borders.`,
+    ].join(' ');
 
     let lastError: unknown = null;
     for (const modelName of IMAGE_MODELS) {
@@ -67,7 +57,7 @@ export async function POST(req: NextRequest) {
             const mime = part.inlineData.mimeType || 'image/png';
             return NextResponse.json({
               resultDataUrl: `data:${mime};base64,${part.inlineData.data}`,
-              mode,
+              mode: 'depth',
               modelUsed: modelName,
             });
           }
@@ -91,7 +81,7 @@ export async function POST(req: NextRequest) {
         message:
           lastError instanceof Error
             ? lastError.message
-            : `Failed to generate ${mode} asset with Gemini.`,
+            : 'Failed to generate depth map with Gemini.',
       },
       { status: 500 }
     );

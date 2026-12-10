@@ -31,7 +31,6 @@ import {
   VIDEO_MOTION_PRESETS,
 } from '@/lib/styles-catalog';
 import { ensureImageDataUrl } from '@/lib/image-utils';
-import { buildSquarishRoomBoxMesh } from '@/lib/squarish-room-360';
 import {
   FacilityPhoto,
   NarrationTone,
@@ -60,7 +59,6 @@ interface VideoMockupStudioProps {
   onAutoSortRoomsForTour: () => void;
   onAddRoomVideo: (roomId: string, video: VideoMockup) => void;
   onAddCombinedVideo: (video: VideoMockup) => void;
-  onGenerateRoomPanorama: (roomId: string) => Promise<string | null>;
   apiKey: string;
   onOpenApiKeyModal: () => void;
 }
@@ -70,30 +68,26 @@ type SpinSpeedPreset = 'calm-3d' | 'ultra-slow' | 'gentle-pan';
 const SPIN_SPEED_OPTIONS: {
   id: SpinSpeedPreset;
   label: string;
-  msPerRoom360: number;
-  sweepRadians: number;
+  msPerRoomShowcase: number;
   desc: string;
 }[] = [
   {
     id: 'calm-3d',
-    label: 'Calm Slow 360° (24s)',
-    msPerRoom360: 24000,
-    sweepRadians: Math.PI * 2,
-    desc: '~15°/sec calm pace matching 2. 3D Room View across all 4 walls',
+    label: 'Calm Slow (14s)',
+    msPerRoomShowcase: 14000,
+    desc: 'Calm architectural showcase pace matching 2. 3D Room View',
   },
   {
     id: 'ultra-slow',
-    label: 'Ultra-Slow 360° (32s)',
-    msPerRoom360: 32000,
-    sweepRadians: Math.PI * 2,
-    desc: '~11°/sec ultra-serene luxury showroom 360° rotation',
+    label: 'Ultra-Slow Luxury (20s)',
+    msPerRoomShowcase: 20000,
+    desc: 'Unhurried luxury showroom pace',
   },
   {
     id: 'gentle-pan',
-    label: 'Slow Front Sweep (14s)',
-    msPerRoom360: 14000,
-    sweepRadians: Math.PI * 0.72,
-    desc: '~9°/sec gentle left-to-right architectural sweep across the staged room',
+    label: 'Crisp Social (9s)',
+    msPerRoomShowcase: 9000,
+    desc: 'Concise social-media walkthrough pace',
   },
 ];
 
@@ -153,7 +147,7 @@ function getRoomActiveMedia(room: RoomPhoto) {
 
   return {
     imageUrl: activeVar?.imageUrl || room.originalImageUrl,
-    panoramaUrl: activeVar?.panoramaUrl || room.unstagedPanoramaUrl || null,
+    original360Url: room.original360Url || null,
     styleLabel: activeVar?.styleLabel || 'Original Space',
     isStaged: Boolean(activeVar),
   };
@@ -186,7 +180,6 @@ export default function VideoMockupStudio({
   onAutoSortRoomsForTour,
   onAddRoomVideo,
   onAddCombinedVideo,
-  onGenerateRoomPanorama,
   apiKey,
   onOpenApiKeyModal,
 }: VideoMockupStudioProps) {
@@ -196,7 +189,6 @@ export default function VideoMockupStudio({
   const [includeFloorPlanSlide, setIncludeFloorPlanSlide] = useState(true);
   const [includeFacilitiesFinale, setIncludeFacilitiesFinale] = useState(true);
   const [includeWatermark, setIncludeWatermark] = useState(true);
-  const [autoEnsure360, setAutoEnsure360] = useState(false);
 
   // Voice Narration State
   const [enableNarration, setEnableNarration] = useState<boolean>(true);
@@ -215,7 +207,6 @@ export default function VideoMockupStudio({
   const [isRecording, setIsRecording] = useState(false);
   const [recordingStatus, setRecordingStatus] = useState('');
   const [recordingProgress, setRecordingProgress] = useState(0);
-  const [generatingPanoRoomId, setGeneratingPanoRoomId] = useState<string | null>(null);
 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [selectedRoomVideoId, setSelectedRoomVideoId] = useState<string | null>(
@@ -235,7 +226,6 @@ export default function VideoMockupStudio({
     }
   }, [combinedVideos, selectedCombinedVideoId]);
 
-  // Keep voiceName synced with selected gender
   useEffect(() => {
     const genderVoices = VOICE_OPTIONS.filter((v) => v.gender === voiceGender);
     if (!genderVoices.some((v) => v.id === voiceName)) {
@@ -270,21 +260,6 @@ export default function VideoMockupStudio({
 
   const genderVoiceList = VOICE_OPTIONS.filter((v) => v.gender === voiceGender);
 
-  const handleSingleRoom360 = async (roomId: string) => {
-    setErrorMsg(null);
-    setGeneratingPanoRoomId(roomId);
-    try {
-      await onGenerateRoomPanorama(roomId);
-    } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to generate 360° rear wall.');
-    } finally {
-      setGeneratingPanoRoomId(null);
-    }
-  };
-
-  /**
-   * Ask Gemini LLM to suggest 3 tailored voiceover narratives based on Property Address, Sector, Rooms & Tone
-   */
   const handleSuggestNarratives = async () => {
     setErrorMsg(null);
     setIsSuggestingScript(true);
@@ -295,7 +270,7 @@ export default function VideoMockupStudio({
       const approxSec =
         tourScope === 'all-rooms'
           ? Math.min(75, Math.max(24, targetRoomsForScript.length * 16))
-          : 22;
+          : 20;
 
       const res = await fetch('/api/narration/script', {
         method: 'POST',
@@ -339,14 +314,11 @@ export default function VideoMockupStudio({
     }
   };
 
-  /**
-   * Synthesize Gemini TTS voiceover audio (returns WAV data URL)
-   */
   const synthesizeVoiceAudio = async (): Promise<string> => {
     const cleanScript = narrationScript.trim();
     if (!cleanScript) {
       throw new Error(
-        'Enter a narration script or click "Suggest by Address (AI)" first.'
+        'Enter a narration script or click "Suggest Script (AI)" first.'
       );
     }
 
@@ -391,13 +363,14 @@ export default function VideoMockupStudio({
   };
 
   /**
-   * Complete Master Video Walkthrough Compiler with WebAudio Voice Narration Muxing:
-   * 1. Floor Plan Intro Slide (if `showFloorPlan` && `listing.floorPlanImageUrl`)
+   * Authentic Property Walkthrough Compiler (ZERO fake walls, ZERO synthetic doors!):
+   * 1. Floor Plan Intro Slide (if uploaded)
    * 2. Each Selected Room:
-   *    - Before & After Staging Side-by-Side (4.6s)
-   *    - Calm Slow Squarish 360° Inside-Room View
-   * 3. Property Facilities & Exterior Finale (if `showFacilities` && `facilities.length > 0`)
-   * + Synchronized Gemini AI Voice Narration baked directly into the exported video!
+   *    - Side-by-Side Before & After Staging Showcase (4.6s)
+   *    - If room has a real uploaded `original360Url`: Calm Slow 360° inside that real 360° photo.
+   *    - Otherwise (standard photo / staging): Calm Slow 3D Spatial Perspective Glide strictly within the real staged photo!
+   * 3. Property Facilities & Exterior Finale (if uploaded)
+   * + Synchronized Gemini AI Voice Narration baked into the video!
    */
   const recordWalkthroughSequence = async (opts: {
     targetRooms: RoomPhoto[];
@@ -412,63 +385,45 @@ export default function VideoMockupStudio({
       throw new Error('Please upload at least one room photo to record a walkthrough.');
     }
 
-    // 0. If Voice Narration is enabled & script text is provided, ensure TTS audio is synthesized & decoded!
     let voiceAudioDataUrl: string | null = null;
     if (enableNarration && narrationScript.trim()) {
       setRecordingStatus(`${progressPrefix}Synthesizing ${voiceName} AI voice narration...`);
       voiceAudioDataUrl = await synthesizeVoiceAudio();
     }
 
-    const preparedRooms: Array<{
-      id: string;
-      name: string;
-      styleLabel: string;
-      originalImageUrl: string;
-      imageUrl: string;
-      panoramaUrl: string | null;
-    }> = [];
-
-    for (let i = 0; i < validRooms.length; i++) {
-      const room = validRooms[i];
+    const preparedRooms = validRooms.map((room) => {
       const media = getRoomActiveMedia(room);
-      let panoUrl = media.panoramaUrl;
-
-      if (!panoUrl && autoEnsure360) {
-        setRecordingStatus(
-          `${progressPrefix}Generating AI rear wall for "${room.name}" (${i + 1}/${validRooms.length})...`
-        );
-        try {
-          panoUrl = await onGenerateRoomPanorama(room.id);
-        } catch {
-          panoUrl = null;
-        }
-      }
-
-      preparedRooms.push({
+      return {
         id: room.id,
         name: room.name,
         styleLabel: media.styleLabel,
         originalImageUrl: room.originalImageUrl,
         imageUrl: media.imageUrl,
-        panoramaUrl: panoUrl,
-      });
-    }
+        original360Url: media.original360Url,
+      };
+    });
 
     const outW = aspectRatio === '16:9' ? 1280 : 720;
     const outH = aspectRatio === '16:9' ? 720 : 1280;
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-    renderer.setSize(outW, outH);
-    renderer.setPixelRatio(1);
-    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    // Offscreen WebGLRenderer only used for rooms that have a real uploaded 360° photo
+    const hasAnyReal360 = preparedRooms.some((r) => Boolean(r.original360Url));
+    const renderer = hasAnyReal360
+      ? new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true })
+      : null;
+    if (renderer) {
+      renderer.setSize(outW, outH);
+      renderer.setPixelRatio(1);
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+    }
 
-    const camera = new THREE.PerspectiveCamera(
-      aspectRatio === '16:9' ? 52 : 64,
+    const camera360 = new THREE.PerspectiveCamera(
+      aspectRatio === '16:9' ? 56 : 66,
       outW / outH,
       0.1,
       100
     );
-    camera.position.set(0, 0, 0);
+    camera360.position.set(0, 0, 0);
 
     const outCanvas = document.createElement('canvas');
     outCanvas.width = outW;
@@ -481,28 +436,41 @@ export default function VideoMockupStudio({
         ? await loadImage(listing.floorPlanImageUrl).catch(() => null)
         : null;
 
-    const roomScenes: Array<{
+    const roomAssets: Array<{
       beforeImg: HTMLImageElement;
       afterImg: HTMLImageElement;
-      scene: THREE.Scene;
-      disposeBox: () => void;
+      scene360: THREE.Scene | null;
+      dispose360: (() => void) | null;
     }> = [];
 
     for (const pr of preparedRooms) {
       const beforeImg = await loadImage(pr.originalImageUrl);
       const afterImg = await loadImage(pr.imageUrl);
-      const rearImg = pr.panoramaUrl ? await loadImage(pr.panoramaUrl).catch(() => null) : null;
 
-      const roomScene = new THREE.Scene();
-      const builtBox = buildSquarishRoomBoxMesh(afterImg, rearImg);
-      roomScene.add(builtBox.mesh);
+      let scene360: THREE.Scene | null = null;
+      let dispose360: (() => void) | null = null;
 
-      roomScenes.push({
-        beforeImg,
-        afterImg,
-        scene: roomScene,
-        disposeBox: builtBox.dispose,
-      });
+      if (pr.original360Url) {
+        const img360 = await loadImage(pr.original360Url);
+        const tex = new THREE.Texture(img360);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.needsUpdate = true;
+
+        const geo = new THREE.SphereGeometry(20, 80, 56);
+        geo.scale(-1, 1, 1);
+        const mat = new THREE.MeshBasicMaterial({ map: tex });
+        const mesh = new THREE.Mesh(geo, mat);
+
+        scene360 = new THREE.Scene();
+        scene360.add(mesh);
+        dispose360 = () => {
+          geo.dispose();
+          mat.dispose();
+          tex.dispose();
+        };
+      }
+
+      roomAssets.push({ beforeImg, afterImg, scene360, dispose360 });
     }
 
     const loadedFacilities: Array<{ name: string; img: HTMLImageElement }> = [];
@@ -513,7 +481,6 @@ export default function VideoMockupStudio({
       }
     }
 
-    // Prepare WebAudio track if voiceover audio is present
     let audioCtx: AudioContext | null = null;
     let decodedVoiceBuffer: AudioBuffer | null = null;
     let audioStreamDest: MediaStreamAudioDestinationNode | null = null;
@@ -532,7 +499,6 @@ export default function VideoMockupStudio({
         decodedVoiceBuffer = await audioCtx.decodeAudioData(wavArrayBuf);
         audioStreamDest = audioCtx.createMediaStreamDestination();
       } catch {
-        // Gracefully continue without audio track if WebAudio decode fails
         decodedVoiceBuffer = null;
         audioStreamDest = null;
       }
@@ -587,7 +553,9 @@ export default function VideoMockupStudio({
       ry: number,
       rw: number,
       rh: number,
-      zoom: number
+      zoom: number,
+      panXRatio = 0,
+      panYRatio = 0
     ) => {
       ctx.save();
       ctx.beginPath();
@@ -604,8 +572,10 @@ export default function VideoMockupStudio({
         dw = rw * zoom;
         dh = dw / imgRatio;
       }
-      const dx = rx + (rw - dw) / 2;
-      const dy = ry + (rh - dh) / 2;
+      const maxPanX = Math.max(0, (dw - rw) / 2);
+      const maxPanY = Math.max(0, (dh - rh) / 2);
+      const dx = rx + (rw - dw) / 2 + panXRatio * maxPanX;
+      const dy = ry + (rh - dh) / 2 + panYRatio * maxPanY;
       ctx.drawImage(img, dx, dy, dw, dh);
       ctx.restore();
     };
@@ -653,27 +623,25 @@ export default function VideoMockupStudio({
 
     const floorPlanMs = floorPlanImg ? 4200 : 0;
     const sideBySideMs = 4600;
-    let spinMs = speedConfig.msPerRoom360;
+    let showcaseMs = speedConfig.msPerRoomShowcase;
     const facilityEachMs = 3800;
     const facilitiesTotalMs = loadedFacilities.length * facilityEachMs;
 
-    // Ensure total video duration is at least (voiceDuration + 1.2s) so voiceover NEVER gets cut off!
     const baseTotalMs =
-      floorPlanMs + (sideBySideMs + spinMs) * preparedRooms.length + facilitiesTotalMs;
+      floorPlanMs + (sideBySideMs + showcaseMs) * preparedRooms.length + facilitiesTotalMs;
     const voiceTotalMs = decodedVoiceBuffer ? decodedVoiceBuffer.duration * 1000 + 1200 : 0;
     if (voiceTotalMs > baseTotalMs && preparedRooms.length > 0) {
       const extraPerRoom = Math.ceil((voiceTotalMs - baseTotalMs) / preparedRooms.length);
-      spinMs += extraPerRoom;
+      showcaseMs += extraPerRoom;
     }
 
-    const perRoomTotalMs = sideBySideMs + spinMs;
+    const perRoomTotalMs = sideBySideMs + showcaseMs;
     const grandTotalMs =
       floorPlanMs + perRoomTotalMs * preparedRooms.length + facilitiesTotalMs;
 
     let cumulativeMs = 0;
     recorder.start();
 
-    // Start playing voiceover into the MediaStream destination (+ subtle monitor playback)
     let voiceSourceNode: AudioBufferSourceNode | null = null;
     if (audioCtx && decodedVoiceBuffer && audioStreamDest) {
       voiceSourceNode = audioCtx.createBufferSource();
@@ -682,7 +650,7 @@ export default function VideoMockupStudio({
       voiceSourceNode.start(audioCtx.currentTime + 0.35);
     }
 
-    // ── SECTION 1: FLOOR PLAN INTRO SLIDE (IF PRESENT) ──
+    // ── SECTION 1: FLOOR PLAN INTRO SLIDE ──
     if (floorPlanImg) {
       setRecordingStatus(`${progressPrefix}Intro: Property Floor Plan & Layout...`);
       const fpStart = performance.now();
@@ -754,10 +722,10 @@ export default function VideoMockupStudio({
       cumulativeMs += floorPlanMs;
     }
 
-    // ── SECTION 2: EACH ROOM (BEFORE & AFTER STAGING + SLOW SQUARISH 360° VIEW) ──
+    // ── SECTION 2: EACH ROOM (BEFORE & AFTER + REAL STAGED GLIDE OR REAL 360°) ──
     for (let rIdx = 0; rIdx < preparedRooms.length; rIdx++) {
       const roomMeta = preparedRooms[rIdx];
-      const rScene = roomScenes[rIdx];
+      const assets = roomAssets[rIdx];
 
       // Phase 2A: Side-by-Side Before & After Staging
       setRecordingStatus(
@@ -780,8 +748,8 @@ export default function VideoMockupStudio({
 
           if (aspectRatio === '16:9') {
             const halfW = Math.floor(outW / 2);
-            drawCoverInRect(rScene.beforeImg, 0, 0, halfW - 2, outH, zoom);
-            drawCoverInRect(rScene.afterImg, halfW + 2, 0, outW - halfW - 2, outH, zoom);
+            drawCoverInRect(assets.beforeImg, 0, 0, halfW - 2, outH, zoom);
+            drawCoverInRect(assets.afterImg, halfW + 2, 0, outW - halfW - 2, outH, zoom);
 
             ctx.fillStyle = '#d4af7a';
             ctx.fillRect(halfW - 2, 0, 4, outH);
@@ -804,8 +772,8 @@ export default function VideoMockupStudio({
             ctx.fillText(afterBadge, halfW + 40, 45);
           } else {
             const halfH = Math.floor(outH / 2);
-            drawCoverInRect(rScene.beforeImg, 0, 0, outW, halfH - 2, zoom);
-            drawCoverInRect(rScene.afterImg, 0, halfH + 2, outW, outH - halfH - 2, zoom);
+            drawCoverInRect(assets.beforeImg, 0, 0, outW, halfH - 2, zoom);
+            drawCoverInRect(assets.afterImg, 0, halfH + 2, outW, outH - halfH - 2, zoom);
 
             ctx.fillStyle = '#d4af7a';
             ctx.fillRect(0, halfH - 2, outW, 4);
@@ -848,59 +816,74 @@ export default function VideoMockupStudio({
       });
       cumulativeMs += sideBySideMs;
 
-      // Phase 2B: Calm Slow Squarish 360° Inside-Room View
+      // Phase 2B: Real 360° Rotation (ONLY if real 360° uploaded) OR Authentic Staged Spatial Glide (ZERO fake walls!)
+      const isReal360 = Boolean(assets.scene360 && renderer);
       setRecordingStatus(
-        `${progressPrefix}${roomMeta.name} (${rIdx + 1}/${preparedRooms.length}) — Slow 360° Inside Room...`
+        `${progressPrefix}${roomMeta.name} (${rIdx + 1}/${preparedRooms.length}) — ${
+          isReal360 ? 'Original 360° Tour...' : 'Staged Spatial Glide...'
+        }`
       );
       const roomStart = performance.now();
       await new Promise<void>((resolveRoom) => {
         const tick = () => {
           const elapsed = performance.now() - roomStart;
-          const p = Math.min(1, elapsed / spinMs);
+          const p = Math.min(1, elapsed / showcaseMs);
 
           setRecordingProgress(
             Math.min(99, Math.round(((cumulativeMs + elapsed) / grandTotalMs) * 100))
           );
 
-          const gentleProgress = 0.82 * p + 0.18 * (0.5 - 0.5 * Math.cos(p * Math.PI));
+          const ease = 0.5 - 0.5 * Math.cos(p * Math.PI);
 
-          let yaw: number;
-          if (speedConfig.id === 'gentle-pan') {
-            const halfSweep = speedConfig.sweepRadians / 2;
-            yaw = -Math.PI / 2 + halfSweep - gentleProgress * speedConfig.sweepRadians;
+          if (isReal360 && assets.scene360 && renderer) {
+            const gentleProgress = 0.82 * p + 0.18 * ease;
+            const yaw = -Math.PI / 2 - gentleProgress * Math.PI * 2;
+            camera360.lookAt(Math.cos(yaw), 0, Math.sin(yaw));
+            renderer.render(assets.scene360, camera360);
+            ctx.drawImage(renderer.domElement, 0, 0, outW, outH);
+
+            const degrees = Math.round(gentleProgress * 360);
+            ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
+            ctx.beginPath();
+            ctx.roundRect(24, 24, 245, 34, 17);
+            ctx.fill();
+            ctx.fillStyle = '#d4af7a';
+            ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillText(
+              `360° VIEW · ${degrees}°  (${rIdx + 1}/${preparedRooms.length})`,
+              40,
+              45
+            );
           } else {
-            yaw = -Math.PI / 2 - gentleProgress * Math.PI * 2;
+            // Strictly within the real staged photograph — smooth slow cinema push-in & gentle horizontal pan
+            ctx.fillStyle = '#090b0f';
+            ctx.fillRect(0, 0, outW, outH);
+            const zoom = 1.06 + ease * 0.10;
+            const panX = Math.sin(p * Math.PI) * 0.75 * (rIdx % 2 === 0 ? 1 : -1);
+            const panY = Math.sin(p * Math.PI) * -0.15;
+            drawCoverInRect(assets.afterImg, 0, 0, outW, outH, zoom, panX, panY);
+
+            ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
+            ctx.beginPath();
+            ctx.roundRect(24, 24, 255, 34, 17);
+            ctx.fill();
+            ctx.fillStyle = '#d4af7a';
+            ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
+            ctx.fillText(
+              `STAGED WALKTHROUGH (${rIdx + 1}/${preparedRooms.length})`,
+              40,
+              45
+            );
           }
 
-          camera.lookAt(Math.cos(yaw), 0, Math.sin(yaw));
-          renderer.render(rScene.scene, camera);
-          ctx.drawImage(renderer.domElement, 0, 0, outW, outH);
-
-          const degrees =
-            speedConfig.id === 'gentle-pan'
-              ? Math.round(gentleProgress * 130)
-              : Math.round(gentleProgress * 360);
-
-          ctx.fillStyle = 'rgba(11, 13, 16, 0.78)';
-          ctx.beginPath();
-          ctx.roundRect(24, 24, 265, 34, 17);
-          ctx.fill();
-          ctx.fillStyle = '#d4af7a';
-          ctx.font = '600 12px -apple-system, BlinkMacSystemFont, sans-serif';
-          ctx.fillText(
-            `360° INSIDE ROOM · ${degrees}°  (${rIdx + 1}/${preparedRooms.length})`,
-            40,
-            45
-          );
-
           drawBrandingOverlay(
-            `360° VIRTUAL WALKTHROUGH · ${roomMeta.styleLabel.toUpperCase()}`,
+            `VIRTUAL STAGING · ${roomMeta.styleLabel.toUpperCase()}`,
             `${propertyTitle} — ${roomMeta.name}`
           );
 
           let fadeAlpha = 0;
-          if (p < 0.05) fadeAlpha = 1 - p / 0.05;
-          else if (p > 0.95) fadeAlpha = (p - 0.95) / 0.05;
+          if (p < 0.06) fadeAlpha = 1 - p / 0.06;
+          else if (p > 0.94) fadeAlpha = (p - 0.94) / 0.06;
           if (fadeAlpha > 0) {
             ctx.fillStyle = `rgba(9, 11, 15, ${fadeAlpha})`;
             ctx.fillRect(0, 0, outW, outH);
@@ -911,10 +894,10 @@ export default function VideoMockupStudio({
         };
         tick();
       });
-      cumulativeMs += spinMs;
+      cumulativeMs += showcaseMs;
     }
 
-    // ── SECTION 3: FACILITIES & EXTERIOR FINALE (IF ANY) ──
+    // ── SECTION 3: FACILITIES & EXTERIOR FINALE ──
     for (let fIdx = 0; fIdx < loadedFacilities.length; fIdx++) {
       const fac = loadedFacilities[fIdx];
       setRecordingStatus(
@@ -984,15 +967,14 @@ export default function VideoMockupStudio({
     if (audioCtx) {
       audioCtx.close().catch(() => {});
     }
-    roomScenes.forEach((s) => s.disposeBox());
-    renderer.dispose();
+    roomAssets.forEach((a) => {
+      if (a.dispose360) a.dispose360();
+    });
+    if (renderer) renderer.dispose();
 
     return { videoBlobUrl, hasNarration: hasAudio };
   };
 
-  /**
-   * Record Single Room ("Current Room 360°")
-   */
   const handleRecordCurrentRoom = async (roomToRecord: RoomPhoto = activeRoom) => {
     setErrorMsg(null);
     setIsRecording(true);
@@ -1014,7 +996,9 @@ export default function VideoMockupStudio({
         id: `loc360-${Date.now()}`,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         variantId: media.styleLabel,
-        title: `Before/After + 360° · ${roomToRecord.name}${hasNarration ? ' (Voiced)' : ''}`,
+        title: `Before/After + Walkthrough · ${roomToRecord.name}${
+          hasNarration ? ' (Voiced)' : ''
+        }`,
         motionPresetId: 'inside-360',
         videoUrl: videoBlobUrl,
         hasNarration,
@@ -1032,12 +1016,9 @@ export default function VideoMockupStudio({
     }
   };
 
-  /**
-   * Record Master Compilation ("All Rooms 360°": Floor Plan -> Checked Rooms -> Facilities)
-   */
   const handleRecordAllRooms = async () => {
     if (checkedTourRooms.length === 0) {
-      setErrorMsg('Tick at least one room with an uploaded photo to compile All Rooms 360°.');
+      setErrorMsg('Tick at least one room with an uploaded photo to compile All Rooms Tour.');
       return;
     }
     setErrorMsg(null);
@@ -1050,7 +1031,7 @@ export default function VideoMockupStudio({
         targetRooms: checkedTourRooms,
         showFloorPlan: includeFloorPlanSlide && Boolean(listing.floorPlanImageUrl),
         showFacilities: includeFacilitiesFinale && facilities.length > 0,
-        progressPrefix: '[All Rooms 360°] ',
+        progressPrefix: '[All Rooms Tour] ',
       });
       const parts: string[] = [];
       if (includeFloorPlanSlide && listing.floorPlanImageUrl) parts.push('Floor Plan');
@@ -1061,8 +1042,8 @@ export default function VideoMockupStudio({
       const newVid: VideoMockup = {
         id: `combined360-${Date.now()}`,
         createdAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-        variantId: 'All Rooms 360°',
-        title: `All Rooms 360° (${parts.join(' + ')})`,
+        variantId: 'All Rooms Tour',
+        title: `All Rooms Tour (${parts.join(' + ')})`,
         motionPresetId: 'inside-360',
         videoUrl: videoBlobUrl,
         hasNarration,
@@ -1072,7 +1053,7 @@ export default function VideoMockupStudio({
       onAddCombinedVideo(newVid);
       setSelectedCombinedVideoId(newVid.id);
     } catch (err: unknown) {
-      setErrorMsg(err instanceof Error ? err.message : 'Failed to record All Rooms 360° tour.');
+      setErrorMsg(err instanceof Error ? err.message : 'Failed to record All Rooms tour.');
     } finally {
       setIsRecording(false);
       setRecordingStatus('');
@@ -1096,7 +1077,7 @@ export default function VideoMockupStudio({
         },
         body: JSON.stringify({
           imageDataUrl: encodedSourceImage,
-          motionPresetId: 'inside-360',
+          motionPresetId: 'dolly-in',
           customMotionPrompt: '',
           aspectRatio,
         }),
@@ -1133,7 +1114,7 @@ export default function VideoMockupStudio({
           if (pollData.error) throw new Error(pollData.error);
           if (pollData.videoDataUrl) {
             const presetName =
-              VIDEO_MOTION_PRESETS[0]?.name || 'Veo Walkthrough';
+              VIDEO_MOTION_PRESETS[1]?.name || 'Veo Walkthrough';
             const newVid: VideoMockup = {
               id: `vid-${Date.now()}`,
               createdAt: new Date().toLocaleTimeString([], {
@@ -1142,7 +1123,7 @@ export default function VideoMockupStudio({
               }),
               variantId: styleLabel,
               title: `Veo AI · ${presetName}`,
-              motionPresetId: 'inside-360',
+              motionPresetId: 'dolly-in',
               videoUrl: pollData.videoDataUrl,
               source: 'veo-ai',
               aspectRatio,
@@ -1166,7 +1147,6 @@ export default function VideoMockupStudio({
   const isBusy =
     isVeoGenerating ||
     isRecording ||
-    generatingPanoRoomId !== null ||
     isSuggestingScript ||
     isGeneratingVoice;
 
@@ -1179,9 +1159,9 @@ export default function VideoMockupStudio({
             <Clapperboard className="h-4 w-4" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-white">360° Video &amp; AI Voiceover Studio</h3>
+            <h3 className="text-sm font-semibold text-white">Walkthrough &amp; AI Voiceover Studio</h3>
             <p className="text-[11px] text-neutral-400">
-              Floor Plan → Before/After + Slow 360° → Facilities + Voice Narration
+              Floor Plan → Before/After + Real Staged Glide (or Original 360°) → Facilities
             </p>
           </div>
         </div>
@@ -1198,7 +1178,7 @@ export default function VideoMockupStudio({
             }`}
           >
             <Compass className="h-3.5 w-3.5" />
-            Current Room 360°
+            Current Room Tour
           </button>
           <button
             type="button"
@@ -1210,7 +1190,7 @@ export default function VideoMockupStudio({
             }`}
           >
             <Building2 className="h-3.5 w-3.5" />
-            All Rooms 360°
+            All Rooms Tour
           </button>
         </div>
 
@@ -1228,7 +1208,6 @@ export default function VideoMockupStudio({
               <span>AI Voiceover Narration</span>
             </label>
 
-            {/* Female / Male Toggle */}
             <div className="flex items-center rounded-lg border border-white/10 bg-[#0b0d10] p-0.5 text-[11px]">
               <button
                 type="button"
@@ -1257,7 +1236,6 @@ export default function VideoMockupStudio({
 
           {enableNarration && (
             <>
-              {/* Voice Persona + Tone Selectors */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <div>
                   <label className="block text-[10px] font-medium text-neutral-400 mb-1">
@@ -1294,7 +1272,6 @@ export default function VideoMockupStudio({
                 </div>
               </div>
 
-              {/* Property Address Context + Suggest Narrative by LLM */}
               <div className="flex items-center gap-1.5">
                 <input
                   type="text"
@@ -1318,7 +1295,6 @@ export default function VideoMockupStudio({
                 </button>
               </div>
 
-              {/* 3 Suggested Narrative Option Pills (when generated by LLM) */}
               {suggestedScripts.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
                   {suggestedScripts.map((sug) => {
@@ -1341,7 +1317,6 @@ export default function VideoMockupStudio({
                 </div>
               )}
 
-              {/* Editable / Custom Narrative Textarea */}
               <textarea
                 rows={3}
                 value={narrationScript}
@@ -1350,7 +1325,6 @@ export default function VideoMockupStudio({
                 className="w-full resize-none rounded-lg border border-white/10 bg-[#0b0d10] p-2 text-xs text-white placeholder:text-neutral-500 focus:border-[#d4af7a] focus:outline-none leading-relaxed"
               />
 
-              {/* Preview Voice Button + Mini Audio Player */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
@@ -1383,11 +1357,11 @@ export default function VideoMockupStudio({
           )}
         </div>
 
-        {/* 360° Camera Speed Control */}
+        {/* Camera Pace Control */}
         <div>
           <label className="text-xs font-medium text-neutral-300 mb-1 flex items-center gap-1.5">
             <Gauge className="h-3.5 w-3.5 text-[#d4af7a]" />
-            360° Camera Speed
+            Walkthrough Pace
           </label>
           <div className="grid grid-cols-3 gap-1.5">
             {SPIN_SPEED_OPTIONS.map((opt) => (
@@ -1458,7 +1432,6 @@ export default function VideoMockupStudio({
             {allRooms.map((room, idx) => {
               const hasPhoto = Boolean(room.originalImageUrl);
               const media = getRoomActiveMedia(room);
-              const isGenThis = generatingPanoRoomId === room.id;
               const included = hasPhoto && room.includeInTour !== false;
 
               return (
@@ -1494,15 +1467,23 @@ export default function VideoMockupStudio({
                       <div className="text-[10px] text-neutral-400 truncate">
                         {!hasPhoto
                           ? 'No photo uploaded yet'
-                          : media.isStaged
-                            ? `Before/After (${media.styleLabel}) + 360°`
-                            : 'Original + 360°'}
+                          : media.original360Url
+                            ? `Before/After + Original 360°`
+                            : media.isStaged
+                              ? `Before/After (${media.styleLabel}) + Glide`
+                              : 'Original Photo + Glide'}
                       </div>
                     </div>
                   </div>
 
                   {hasPhoto && (
                     <div className="flex items-center gap-1 shrink-0">
+                      {media.original360Url && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
+                          <CheckCircle2 className="h-2.5 w-2.5" />
+                          360°
+                        </span>
+                      )}
                       {tourScope === 'all-rooms' ? (
                         <>
                           <button
@@ -1523,32 +1504,15 @@ export default function VideoMockupStudio({
                           </button>
                         </>
                       ) : (
-                        <>
-                          {media.panoramaUrl ? (
-                            <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-medium text-emerald-300">
-                              <CheckCircle2 className="h-2.5 w-2.5" />
-                              Rear AI
-                            </span>
-                          ) : (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleSingleRoom360(room.id)}
-                              className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[9px] text-neutral-300 hover:text-white"
-                            >
-                              {isGenThis ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : '+ Rear'}
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleRecordCurrentRoom(room)}
-                            className="inline-flex items-center gap-1 rounded-md bg-[#d4af7a]/20 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a] hover:text-[#0b0d10]"
-                          >
-                            <Play className="h-2.5 w-2.5" />
-                            Record
-                          </button>
-                        </>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleRecordCurrentRoom(room)}
+                          className="inline-flex items-center gap-1 rounded-md bg-[#d4af7a]/20 px-2 py-0.5 text-[10px] font-semibold text-[#eed4aa] hover:bg-[#d4af7a] hover:text-[#0b0d10]"
+                        >
+                          <Play className="h-2.5 w-2.5" />
+                          Record
+                        </button>
                       )}
                     </div>
                   )}
@@ -1583,7 +1547,7 @@ export default function VideoMockupStudio({
           )}
         </div>
 
-        {/* Aspect Ratio + Overlays */}
+        {/* Aspect Ratio + Titles */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5">
             <button
@@ -1612,26 +1576,15 @@ export default function VideoMockupStudio({
             </button>
           </div>
 
-          <div className="flex items-center gap-3 text-[11px] text-neutral-300">
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={autoEnsure360}
-                onChange={(e) => setAutoEnsure360(e.target.checked)}
-                className="accent-[#d4af7a]"
-              />
-              AI Rear Wall
-            </label>
-            <label className="flex items-center gap-1.5 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={includeWatermark}
-                onChange={(e) => setIncludeWatermark(e.target.checked)}
-                className="accent-[#d4af7a]"
-              />
-              Titles
-            </label>
-          </div>
+          <label className="flex items-center gap-1.5 text-[11px] text-neutral-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={includeWatermark}
+              onChange={(e) => setIncludeWatermark(e.target.checked)}
+              className="accent-[#d4af7a]"
+            />
+            Show Room Titles
+          </label>
         </div>
 
         {errorMsg && (
@@ -1659,7 +1612,7 @@ export default function VideoMockupStudio({
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#d4af7a] via-[#e5c799] to-[#c99e63] px-4 py-3 text-xs font-semibold text-[#0b0d10] shadow-lg hover:brightness-105 disabled:opacity-55 transition cursor-pointer"
             >
               <Compass className="h-4 w-4" />
-              Record Current Room 360°{enableNarration && narrationScript.trim() ? ' + Voice' : ''}
+              Record Current Room{enableNarration && narrationScript.trim() ? ' + Voice' : ''}
             </button>
           ) : (
             <button
@@ -1669,7 +1622,7 @@ export default function VideoMockupStudio({
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#d4af7a] via-[#e5c799] to-[#c99e63] px-4 py-3 text-xs font-semibold text-[#0b0d10] shadow-lg hover:brightness-105 disabled:opacity-55 transition cursor-pointer"
             >
               <Building2 className="h-4 w-4" />
-              Compile All Rooms 360°{enableNarration && narrationScript.trim() ? ' + Voiceover' : ''}
+              Compile All Rooms Tour{enableNarration && narrationScript.trim() ? ' + Voiceover' : ''}
             </button>
           )}
 
@@ -1699,7 +1652,7 @@ export default function VideoMockupStudio({
               }`}
             >
               <Compass className="h-3.5 w-3.5" />
-              Current Room 360° ({activeRoom.videos.length})
+              Current Room ({activeRoom.videos.length})
             </button>
             <button
               type="button"
@@ -1711,7 +1664,7 @@ export default function VideoMockupStudio({
               }`}
             >
               <Building2 className="h-3.5 w-3.5" />
-              All Rooms 360° ({combinedVideos.length})
+              All Rooms Tour ({combinedVideos.length})
             </button>
           </div>
 
@@ -1720,8 +1673,8 @@ export default function VideoMockupStudio({
               href={displayedVideo.videoUrl}
               download={`${
                 tourScope === 'all-rooms'
-                  ? `${propertyTitle.toLowerCase().replace(/\s+/g, '-')}-all-rooms-360`
-                  : `${activeRoom.name.toLowerCase().replace(/\s+/g, '-')}-before-after-360`
+                  ? `${propertyTitle.toLowerCase().replace(/\s+/g, '-')}-all-rooms-tour`
+                  : `${activeRoom.name.toLowerCase().replace(/\s+/g, '-')}-walkthrough`
               }.${displayedVideo.source === 'veo-ai' ? 'mp4' : 'webm'}`}
               className="inline-flex items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white hover:border-[#d4af7a] hover:bg-[#d4af7a]/15 transition"
             >
@@ -1741,7 +1694,7 @@ export default function VideoMockupStudio({
               <p className="text-sm font-semibold text-white">
                 {isVeoGenerating
                   ? 'Google Veo 3.1 Video Synthesis'
-                  : 'Compiling Walkthrough & Voiceover'}
+                  : 'Compiling Authentic Walkthrough'}
               </p>
               <p className="text-xs text-neutral-400 leading-relaxed">
                 {isVeoGenerating ? veoStatusText : recordingStatus}
@@ -1791,15 +1744,15 @@ export default function VideoMockupStudio({
               {tourScope === 'all-rooms' ? (
                 <>
                   <p className="text-sm font-medium text-neutral-200">
-                    Ready to compile <strong>All Rooms 360°</strong>
+                    Ready to compile <strong>All Rooms Tour</strong>
                   </p>
                   <p className="text-xs text-neutral-400 leading-relaxed">
                     Compiles:{' '}
                     {listing.floorPlanImageUrl && includeFloorPlanSlide ? (
                       <strong>Floor Plan → </strong>
                     ) : null}
-                    <strong>{checkedTourRooms.length} Checked Spaces</strong> (Before/After + Slow
-                    360°)
+                    <strong>{checkedTourRooms.length} Checked Spaces</strong> (Before/After +
+                    Staged Glide, or Original 360° where uploaded)
                     {facilities.length > 0 && includeFacilitiesFinale ? (
                       <strong> → {facilities.length} Facilities</strong>
                     ) : null}
@@ -1813,7 +1766,8 @@ export default function VideoMockupStudio({
                     <span className="text-[#e6c896]">{activeRoom.name}</span>
                   </p>
                   <p className="text-xs text-neutral-400 leading-relaxed">
-                    Shows <strong>Before &amp; After Staging</strong> + slow squarish 360° view
+                    Shows <strong>Before &amp; After Staging</strong> + smooth glide of your real
+                    staged room (never inventing fake walls)
                     {enableNarration ? ' with synchronized AI voiceover narration' : ''}.
                   </p>
                 </>
@@ -1859,7 +1813,7 @@ export default function VideoMockupStudio({
         {tourScope === 'all-rooms' && combinedVideos.length > 0 && (
           <div className="space-y-1.5">
             <span className="text-[11px] font-medium text-neutral-400">
-              All Rooms 360° Master Tours ({combinedVideos.length})
+              All Rooms Master Tours ({combinedVideos.length})
             </span>
             <div className="flex gap-2 overflow-x-auto pb-1">
               {combinedVideos.map((v) => (
