@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-PROJECT_ID="${1:-justbuildlah26sin-6557}"
+PROJECT_ID="${1:-property-staging-517105}"
 REGION="${2:-asia-southeast1}"
 SERVICE_NAME="propstage-ai"
 IMAGE="asia-southeast1-docker.pkg.dev/${PROJECT_ID}/cloud-run-source-deploy/${SERVICE_NAME}:latest"
